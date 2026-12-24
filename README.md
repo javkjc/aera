@@ -42,7 +42,7 @@ Download the APK from the [Releases](https://github.com/javkjc/aera/releases) pa
 If DSH Web shows `http://127.0.0.1:3080/?token=...` and hides QR login, restart it bound to your Tailscale or LAN IP (one concrete IPv4/IPv6; wildcards like `0.0.0.0` are rejected):
 
 ```bash
-dsh --profile web --host <your-tailscale-or-lan-ip>
+dsh web --host <your-tailscale-or-lan-ip>
 # or via npx:
 npx @deepseek-ai/dsh@latest web --host <your-tailscale-or-lan-ip>
 ```
@@ -50,6 +50,30 @@ npx @deepseek-ai/dsh@latest web --host <your-tailscale-or-lan-ip>
 Behind an HTTPS reverse proxy, pass `--public-url https://your-host --trusted-host your-host`.
 
 HTTP is allowed for loopback, RFC1918 LAN, `.local`, `.ts.net`, and `100.64.0.0/10` (Tailscale). Use HTTPS for public hosts.
+
+## Screenshots
+
+1. Start from DSH Web, open **Settings > Remote connection**, and generate a QR code (address and QR masked here):
+
+   | DSH Web | Remote connection | QR login |
+   | :---: | :---: | :---: |
+   | <img src="docs/screenshots/01-dsh-home.jpg" alt="DSH Web home" width="260" /> | <img src="docs/screenshots/02-dsh-remote-connection.jpg" alt="Remote connection" width="260" /> | <img src="docs/screenshots/03-dsh-qr-code.jpg" alt="QR login" width="260" /> |
+
+2. Open Aera, upload the QR screenshot, and start chatting:
+
+   | Onboarding | Connected drawer | Chat |
+   | :---: | :---: | :---: |
+   | <img src="docs/screenshots/04-aera-onboarding.jpg" alt="Aera onboarding" width="220" /> | <img src="docs/screenshots/05-aera-drawer.jpg" alt="Aera drawer" width="220" /> | <img src="docs/screenshots/06-aera-chat.jpg" alt="Aera chat" width="220" /> |
+
+3. Same session synced live on DSH Web:
+
+   <img src="docs/screenshots/07-dsh-chat-synced.jpg" alt="DSH Web synced chat" width="600" />
+
+4. Settings and saved host management:
+
+   | Settings | Connection |
+   | :---: | :---: |
+   | <img src="docs/screenshots/08-aera-settings.jpg" alt="Aera settings" width="220" /> | <img src="docs/screenshots/09-aera-connection.jpg" alt="Aera connection" width="220" /> |
 
 ## Build
 
