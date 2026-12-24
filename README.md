@@ -18,6 +18,10 @@ Connects directly to your own DSH Web host over LAN, Tailscale, VPN, or HTTPS. L
 - Background foreground service (`dataSync`) with turn-completion and approval notifications
 - Text share target (`ACTION_SEND`)
 
+## Install
+
+Download the APK from the [Releases](https://github.com/javkjc/aera/releases) page on your Android device and install it. Verify with `SHA256SUMS.txt` if needed.
+
 ## Requirements
 
 - Android 8.0+ (API 26)

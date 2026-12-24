@@ -3,11 +3,13 @@ name: Android CI
 on:
   push:
     branches: [ main, master ]
+    tags: [ "v*" ]
   pull_request:
   workflow_dispatch:
 
 jobs:
   build:
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -39,3 +41,73 @@ jobs:
         with:
           name: aera-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+  release:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Decode release keystore (optional)
+        id: keystore
+        env:
+          AERA_KEYSTORE_BASE64: ${{ secrets.AERA_KEYSTORE_BASE64 }}
+          AERA_KEYSTORE_PASSWORD: ${{ secrets.AERA_KEYSTORE_PASSWORD }}
+          AERA_KEY_ALIAS: ${{ secrets.AERA_KEY_ALIAS }}
+          AERA_KEY_PASSWORD: ${{ secrets.AERA_KEY_PASSWORD }}
+        run: |
+          if [ -n "$AERA_KEYSTORE_BASE64" ] && [ -n "$AERA_KEYSTORE_PASSWORD" ] && [ -n "$AERA_KEY_ALIAS" ] && [ -n "$AERA_KEY_PASSWORD" ]; then
+            echo "$AERA_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/aera-release.keystore"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "AERA_KEYSTORE_PATH=${RUNNER_TEMP}/aera-release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test and build APKs
+        env:
+          AERA_KEYSTORE_PASSWORD: ${{ secrets.AERA_KEYSTORE_PASSWORD }}
+          AERA_KEY_ALIAS: ${{ secrets.AERA_KEY_ALIAS }}
+          AERA_KEY_PASSWORD: ${{ secrets.AERA_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+
+      - name: Stage release artifacts and checksums
+        run: |
+          mkdir -p release-out
+          TAG="${GITHUB_REF_NAME}"
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "release-out/aera-${TAG}.apk"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "release-out/aera-${TAG}-debug.apk"
+            if [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+              cp app/build/outputs/apk/release/app-release-unsigned.apk "release-out/aera-${TAG}-release-unsigned.apk"
+            fi
+          fi
+          (cd release-out && sha256sum *.apk > SHA256SUMS.txt)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-out/*
+          generate_release_notes: true
