@@ -4,7 +4,7 @@
 
 Android client for DeepSeek Harness (DSH). Built with Kotlin and Jetpack Compose.
 
-Connects directly to your own DSH Web host over LAN, Tailscale, VPN, or HTTPS. Launch links and saved hosts are encrypted with Android Keystore (AES-256-GCM).
+Connects directly to your own DSH Web host over any reachable HTTP/HTTPS address (tested over Tailscale). Launch links and saved hosts are encrypted with Android Keystore (AES-256-GCM).
 
 ## Features
 
