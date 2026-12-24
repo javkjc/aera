@@ -79,9 +79,30 @@ HTTP is allowed for loopback, RFC1918 LAN, `.local`, `.ts.net`, and `100.64.0.0/
 ## Build
 
 ```bash
+git clone https://github.com/javkjc/aera.git
+cd aera
 ./gradlew testDebugUnitTest
 ./gradlew assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleRelease  # app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 CI runs `testDebugUnitTest` and `assembleDebug` on pushes and PRs (`.github/workflows/android.yml`).
+
+## Contributing
+
+Issues and PRs are welcome. Before opening a PR:
+
+- Make sure `./gradlew testDebugUnitTest assembleDebug` passes with no warnings.
+- Use `DshDesign.kt` tokens instead of hardcoded colors.
+- Keep personal IPs, tokens, and private info out of code, tests, and screenshots.
+
+## Ideas for PRs
+
+- CameraX QR scanner (alongside screenshot upload)
+- Home-screen widgets (Glance)
+- Instrumented UI smoke tests
+- Localization and accessibility pass
+
+## License
+
+MIT License. See [LICENSE](LICENSE).
