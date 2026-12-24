@@ -262,6 +262,13 @@ internal fun SessionsScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
             when {
+                busy && sessions.isEmpty() && !showArchived -> SessionListSkeleton()
+                !busy && shownSessions.isEmpty() && needle.isEmpty() && !runningOnly && !showArchived -> SessionsEmptyState(
+                    title = "No chats yet",
+                    body = "Start a conversation and it will appear here.",
+                    actionLabel = "New chat",
+                    onAction = onNewChat,
+                )
                 baseSessions.isEmpty() && busy -> SessionListSkeleton()
                 baseSessions.isEmpty() -> SessionsEmptyState(
                     title = if (showArchived) "No archived chats" else "No chats yet",
@@ -493,28 +500,7 @@ private fun SessionsEmptyState(title: String, body: String, actionLabel: String,
 private fun SessionListSkeleton() {
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
         repeat(4) { index ->
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = DshPalette.Surface,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Box(
-                        Modifier.fillMaxWidth(if (index % 2 == 0) 0.64f else 0.5f)
-                            .height(16.dp).clip(RoundedCornerShape(6.dp)).background(DshPalette.SurfaceHigh),
-                    )
-                    Spacer(Modifier.height(11.dp))
-                    Box(
-                        Modifier.fillMaxWidth(0.88f)
-                            .height(10.dp).clip(RoundedCornerShape(5.dp)).background(DshPalette.SurfaceHigh),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Box(
-                        Modifier.fillMaxWidth(0.42f)
-                            .height(10.dp).clip(RoundedCornerShape(5.dp)).background(DshPalette.SurfaceHigh),
-                    )
-                }
-            }
+            SessionSkeletonRow(titleWidthFraction = if (index % 2 == 0) 0.64f else 0.5f)
         }
     }
 }

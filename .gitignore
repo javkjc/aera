@@ -3,6 +3,7 @@
 build/
 app/build/
 local.properties
+signing.properties
 .idea/
 *.iml
 *.apk

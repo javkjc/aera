@@ -1,6 +1,9 @@
 package com.zeren.aera
 
 import com.zeren.aera.data.SessionRow
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -39,6 +42,62 @@ class ShareAndNotificationIntentTest {
             "Article title — details",
             extractSharedText("Article title", "Article title — details"),
         )
+    }
+
+    @Test
+    fun extractSharedMultipleTextReturnsNullWhenAllEmptyOrBlank() {
+        assertNull(extractSharedMultipleText(null, null, null))
+        assertNull(extractSharedMultipleText("  ", listOf("", "   "), listOf("  ")))
+    }
+
+    @Test
+    fun extractSharedMultipleTextCombinesSubjectTextsAndUris() {
+        assertEquals(
+            "Crash logs\n\nFirst snippet\n\nSecond snippet\n\nShared file: content://media/1\nShared file: content://media/2",
+            extractSharedMultipleText(
+                subject = "  Crash logs ",
+                texts = listOf(" First snippet ", "  ", "Second snippet"),
+                streamUris = listOf("content://media/1", " ", "content://media/2"),
+            ),
+        )
+    }
+
+    @Test
+    fun extractSharedMultipleTextFormatsStreamsOnly() {
+        assertEquals(
+            "Shared file: content://images/42",
+            extractSharedMultipleText(null, null, listOf("content://images/42")),
+        )
+    }
+
+    @Test
+    fun extractAttentionSessionIdFromValueReadsArrayAndBooleanFlags() {
+        val withArray = buildJsonObject {
+            put("value", buildJsonObject {
+                put("attentionSessionIds", JsonArray(listOf(JsonPrimitive(" s-attn "))))
+            })
+        }
+        assertEquals("s-attn", extractAttentionSessionIdFromValue(withArray))
+
+        val withFlag = buildJsonObject {
+            put("sessionId", JsonPrimitive("s-flag"))
+            put("pendingQuestion", JsonPrimitive(true))
+        }
+        assertEquals("s-flag", extractAttentionSessionIdFromValue(withFlag))
+
+        val withApproval = buildJsonObject {
+            put("value", buildJsonObject {
+                put("id", JsonPrimitive("s-approve"))
+                put("approval", JsonPrimitive(true))
+            })
+        }
+        assertEquals("s-approve", extractAttentionSessionIdFromValue(withApproval))
+
+        val withoutAttention = buildJsonObject {
+            put("sessionId", JsonPrimitive("s-quiet"))
+            put("pendingQuestion", JsonPrimitive(false))
+        }
+        assertNull(extractAttentionSessionIdFromValue(withoutAttention))
     }
 
     @Test

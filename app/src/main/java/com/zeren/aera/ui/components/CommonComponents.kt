@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -331,3 +333,119 @@ internal fun PillChip(text: String, onClick: () -> Unit, icon: ImageVector? = nu
         }
     }
 }
+
+@Composable
+internal fun AttentionBanner(
+    title: String,
+    subtitle: String,
+    actionLabel: String = "Open",
+    onClick: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = DshPalette.AmberContainer,
+        border = BorderStroke(1.dp, DshPalette.Amber.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { onClick() }
+                .padding(start = 12.dp, end = if (onDismiss != null) 4.dp else 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.Warning,
+                contentDescription = null,
+                tint = DshPalette.Amber,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = DshType.Meta.copy(color = DshPalette.Text, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        style = DshType.Caption.copy(color = DshPalette.TextSecondary),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            TextButton(
+                onClick = onClick,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.heightIn(min = 32.dp),
+            ) {
+                Text(
+                    actionLabel,
+                    style = DshType.Caption.copy(color = DshPalette.Amber, fontWeight = FontWeight.SemiBold),
+                )
+            }
+            if (onDismiss != null) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Dismiss",
+                        tint = DshPalette.TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SessionSkeletonRow(
+    titleWidthFraction: Float = 0.62f,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = DshPalette.SurfaceRaised,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(titleWidthFraction)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(DshPalette.SurfaceHigh),
+            )
+            Spacer(Modifier.height(11.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth(0.88f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(DshPalette.SurfaceHigh),
+            )
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth(0.42f)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(DshPalette.SurfaceHigh),
+            )
+        }
+    }
+}
+

@@ -5,6 +5,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.DisposableEffect
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,6 +23,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -49,6 +52,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -105,6 +110,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -134,12 +140,73 @@ internal fun extractSharedText(subject: String?, text: String?): String? {
     }
 }
 
-internal fun extractSharedTextFromIntent(intent: Intent?): String? {
-    if (intent?.action != Intent.ACTION_SEND) return null
+internal fun extractSharedMultipleText(
+    subject: String?,
+    texts: List<String>?,
+    streamUris: List<String>?,
+): String? {
+    val cleanTexts = texts?.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.orEmpty()
+    val cleanUris = streamUris?.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.orEmpty()
+    val bodyParts = buildList {
+        addAll(cleanTexts)
+        if (cleanUris.isNotEmpty()) {
+            add(cleanUris.joinToString("\n") { "Shared file: $it" })
+        }
+    }
     return extractSharedText(
-        subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
-        text = intent.getStringExtra(Intent.EXTRA_TEXT),
+        subject = subject,
+        text = bodyParts.joinToString("\n\n").takeIf { it.isNotEmpty() },
     )
+}
+
+internal fun extractSharedTextFromIntent(intent: Intent?): String? {
+    return when (intent?.action) {
+        Intent.ACTION_SEND -> extractSharedText(
+            subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            text = intent.getStringExtra(Intent.EXTRA_TEXT),
+        )
+        Intent.ACTION_SEND_MULTIPLE -> {
+            val streamUris: List<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+            }
+            extractSharedMultipleText(
+                subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+                texts = intent.getStringArrayListExtra(Intent.EXTRA_TEXT),
+                streamUris = streamUris?.map { it.toString() },
+            )
+        }
+        else -> null
+    }
+}
+
+internal fun extractAttentionSessionIdFromValue(value: JsonObject?): String? {
+    if (value == null) return null
+    val nested = value["value"] as? JsonObject
+    val attentionArrays = listOfNotNull(
+        nested?.get("attentionSessionIds") as? JsonArray,
+        value["attentionSessionIds"] as? JsonArray,
+    )
+    for (arr in attentionArrays) {
+        val first = arr.firstNotNullOfOrNull { (it as? JsonPrimitive)?.contentOrNull?.let(::normalizeSessionId) }
+        if (first != null) return first
+    }
+    fun hasAttentionFlag(obj: JsonObject?): Boolean {
+        if (obj == null) return false
+        return listOf("pendingQuestion", "needsAttention", "approval").any { key ->
+            (obj[key] as? JsonPrimitive)?.booleanOrNull == true
+        }
+    }
+    if (hasAttentionFlag(nested) || hasAttentionFlag(value)) {
+        val id = (nested?.get("sessionId") as? JsonPrimitive)?.contentOrNull
+            ?: (value["sessionId"] as? JsonPrimitive)?.contentOrNull
+            ?: (nested?.get("id") as? JsonPrimitive)?.contentOrNull
+            ?: (value["id"] as? JsonPrimitive)?.contentOrNull
+        return normalizeSessionId(id)
+    }
+    return null
 }
 
 internal fun mergeDraftWithSharedText(existingDraft: String, sharedText: String): String {
@@ -254,6 +321,9 @@ fun DshApp(
     var installingUpdate by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
     var updateResumeTick by remember { mutableStateOf(0) }
+    var attentionSessionId by remember { mutableStateOf<String?>(null) }
+    var dismissedCompatWarningBaseUrl by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -317,7 +387,9 @@ fun DshApp(
                 launchApkInstaller(context, file)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                updateMessage = t.message ?: t.javaClass.simpleName
+                val msg = t.message ?: t.javaClass.simpleName
+                updateMessage = msg
+                scope.launch { snackbarHostState.showSnackbar("Update failed: $msg") }
             } finally {
                 installingUpdate = false
             }
@@ -428,6 +500,7 @@ fun DshApp(
         linkInput = ""
         muxStatus = MuxStatus(MuxPhase.IDLE)
         archivedIds = emptySet()
+        attentionSessionId = null
         prefs.clearLaunchLink()
     }
 
@@ -450,12 +523,20 @@ fun DshApp(
         busy = false
         muxStatus = MuxStatus(MuxPhase.IDLE)
         archivedIds = emptySet()
+        attentionSessionId = null
         error = "The host rejected the saved credential (HTTP 401/403). Paste a fresh DSH launch link or upload a new QR screenshot."
         prefs.clearLaunchLink()
     }
 
     LaunchedEffect(Unit) {
         if (client == null && linkInput.isNotBlank()) connectAndLoad(linkInput, false)
+    }
+
+    LaunchedEffect(selected?.id) {
+        val currentId = selected?.id
+        if (currentId != null && currentId == attentionSessionId) {
+            attentionSessionId = null
+        }
     }
 
     LaunchedEffect(client, sessions, archivedIds, pendingSessionId) {
@@ -469,6 +550,7 @@ fun DshApp(
             settingsOpen = false
             jobsOpen = false
             newChatOpen = false
+            if (match.id == attentionSessionId) attentionSessionId = null
         }
         onConsumePendingSessionId()
     }
@@ -487,6 +569,7 @@ fun DshApp(
         jobsOpen = false
         newChatOpen = false
         onConsumePendingSharedText()
+        snackbarHostState.showSnackbar("Shared text added to draft")
     }
 
     LaunchedEffect(client, settingsOpen, updateResumeTick) {
@@ -528,6 +611,14 @@ fun DshApp(
                 if (archived != null) {
                     val ids = archived.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
                     scope.launch { archivedIds = ids }
+                }
+                val flaggedSessionId = extractAttentionSessionIdFromValue(value)
+                if (flaggedSessionId != null) {
+                    scope.launch {
+                        if (selected?.id != flaggedSessionId) {
+                            attentionSessionId = flaggedSessionId
+                        }
+                    }
                 }
             }
         }
@@ -807,6 +898,16 @@ fun DshApp(
                 }
             },
         ) {
+            val attentionSession = attentionSessionId?.let { id ->
+                visibleSessions.firstOrNull { it.id == id }
+            }
+            val compatWarning = active.hostCompatWarning?.takeIf {
+                it.isNotBlank() && dismissedCompatWarningBaseUrl != active.link.baseUrl
+            }
+            val hasTopBanner = availableUpdate != null ||
+                (attentionSession != null && attentionSession.id != selected?.id) ||
+                compatWarning != null
+            Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 availableUpdate?.let { info ->
                     UpdateAvailableBanner(
@@ -816,9 +917,33 @@ fun DshApp(
                         onUpdate = { startAppUpdate() },
                     )
                 }
+                if (attentionSession != null && attentionSession.id != selected?.id) {
+                    AttentionBanner(
+                        title = "Needs attention",
+                        subtitle = attentionSession.title.ifBlank { "Untitled" },
+                        actionLabel = "Open",
+                        onClick = {
+                            selected = attentionSession
+                            settingsOpen = false
+                            jobsOpen = false
+                            newChatOpen = false
+                            attentionSessionId = null
+                        },
+                        onDismiss = { attentionSessionId = null },
+                    )
+                }
+                if (compatWarning != null) {
+                    AttentionBanner(
+                        title = "Host compatibility notice",
+                        subtitle = compatWarning,
+                        actionLabel = "OK",
+                        onClick = { dismissedCompatWarningBaseUrl = active.link.baseUrl },
+                        onDismiss = { dismissedCompatWarningBaseUrl = active.link.baseUrl },
+                    )
+                }
                 Box(
                     Modifier.weight(1f).fillMaxWidth().then(
-                        if (availableUpdate != null) {
+                        if (hasTopBanner) {
                             Modifier.consumeWindowInsets(WindowInsets.statusBars)
                         } else {
                             Modifier
@@ -934,7 +1059,9 @@ fun DshApp(
                                 refreshSessions()
                             } catch (t: Throwable) {
                                 if (t is CancellationException) throw t
-                                error = "Could not restore chat: ${t.message ?: t.javaClass.simpleName}"
+                                val msg = "Could not restore chat: ${t.message ?: t.javaClass.simpleName}"
+                                error = msg
+                                snackbarHostState.showSnackbar(msg)
                             }
                         }
                     },
@@ -942,6 +1069,14 @@ fun DshApp(
                 }
             }
                 }
+            }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
             }
         }
     }

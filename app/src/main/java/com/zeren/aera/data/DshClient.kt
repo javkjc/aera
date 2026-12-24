@@ -45,6 +45,8 @@ class DshClient(val link: DshLink) {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
     private var cookie: String? = null
+    @Volatile var hostVersion: String? = null
+    @Volatile var hostCompatWarning: String? = null
 
     /** GET /connect -> 302 with the signed API cookie. One credential per client. */
     fun connect() {
@@ -60,6 +62,10 @@ class DshClient(val link: DshLink) {
             val cookies = response.headers.values("Set-Cookie")
             if (cookies.isEmpty()) throw DshException("/connect returned no credential")
             cookie = cookies.joinToString("; ") { it.substringBefore(';') }
+            val rawVersion = listOf("X-DSH-Version", "X-Harness-Version", "X-Protocol-Version")
+                .firstNotNullOfOrNull { header -> response.header(header)?.takeIf { it.isNotBlank() } }
+            hostVersion = rawVersion?.trim()
+            hostCompatWarning = checkHostCompatibility(hostVersion)
         }
     }
 
@@ -655,6 +661,19 @@ class DshClient(val link: DshLink) {
             put("section", section)
             put("expectedRevision", expectedRevision)
         })
+    }
+}
+
+/** Returns a warning string if [rawVersion] reports a pre-0.2 DSH host, else null. */
+fun checkHostCompatibility(rawVersion: String?): String? {
+    val clean = rawVersion?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val match = Regex("""^v?(\d+)\.(\d+)(?:\.\d+)?""").find(clean) ?: return null
+    val major = match.groupValues[1].toIntOrNull() ?: return null
+    val minor = match.groupValues[2].toIntOrNull() ?: return null
+    return if (major == 0 && minor < 2) {
+        "Host reports DSH $clean — Aera 1.0 expects DSH 0.2+."
+    } else {
+        null
     }
 }
 

@@ -54,7 +54,7 @@ internal object AppDiagnostics {
     }
 
     private fun crashText(context: Context, thread: Thread, throwable: Throwable): String = buildString {
-        appendLine("DSH Mobile crash log")
+        appendLine("Aera crash log")
         appendLine("time=${stamp()}")
         appendLine("version=${context.packageManager.getPackageInfo(context.packageName, 0).versionName}")
         appendLine("thread=${thread.name}")
