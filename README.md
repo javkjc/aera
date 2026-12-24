@@ -1,3 +1,5 @@
+<img src="docs/aera-icon.png" alt="Aera" width="72" height="72" />
+
 # Aera
 
 Android client for DeepSeek Harness (DSH). Built with Kotlin and Jetpack Compose.
