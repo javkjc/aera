@@ -20,7 +20,12 @@ Connects directly to your own DSH Web host over LAN, Tailscale, VPN, or HTTPS. L
 
 ## Install
 
-Download `aera-<version>.apk` (or `aera-<version>-debug.apk` if no signed release is attached yet) from [Releases](https://github.com/javkjc/aera/releases) on your Android device and tap to install. Allow installing from unknown sources if Android prompts you. Verify with `SHA256SUMS.txt` if needed.
+Open [Releases](https://github.com/javkjc/aera/releases) on your Android device, expand **Assets**, and tap:
+
+- **`aera-<version>.apk`** (signed release build, when available), or
+- **`aera-<version>-debug.apk`** (for `v1.0.0`, which has no signed release yet)
+
+Do **not** download `*-release-unsigned.apk` (Android will not install unsigned APKs). Tap the downloaded file, allow installs from unknown sources if prompted, and install. Checksums are in `SHA256SUMS.txt`.
 
 ## Requirements
 
