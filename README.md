@@ -16,11 +16,11 @@ Connects directly to your own DSH Web host over LAN, Tailscale, VPN, or HTTPS. L
 - DSH settings editor (generated forms + raw JSON), plugins, agent presets, MCP servers, connectors, skills, remote devices
 - Multiple saved DSH hosts with switching in Settings > Connection
 - Background foreground service (`dataSync`) with turn-completion and approval notifications
-- Text share target (`ACTION_SEND`)
+- Share target (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`)
 
 ## Install
 
-Download the APK from the [Releases](https://github.com/javkjc/aera/releases) page on your Android device and install it. Verify with `SHA256SUMS.txt` if needed.
+Download `aera-<version>.apk` (or `aera-<version>-debug.apk` if no signed release is attached yet) from [Releases](https://github.com/javkjc/aera/releases) on your Android device and tap to install. Allow installing from unknown sources if Android prompts you. Verify with `SHA256SUMS.txt` if needed.
 
 ## Requirements
 
@@ -30,24 +30,20 @@ Download the APK from the [Releases](https://github.com/javkjc/aera/releases) pa
 
 ## Connect
 
-**Launch link**
-1. Copy the launch link from DSH Web (`https://your-host/?token=...`).
-2. Paste it in Aera and tap **Connect**.
+1. **Same network on both devices:** Turn on Tailscale (recommended) or connect both your PC and phone to the same LAN. On the PC, run `tailscale ip -4` to get its IP.
+2. **Start DSH Web bound to that IP** (wildcards like `0.0.0.0` are rejected; behind an HTTPS reverse proxy, pass `--public-url https://your-host --trusted-host your-host` instead):
 
-**QR screenshot**
-1. In DSH Web, go to **Settings > Remote connection > QR code login > Create QR code**.
-2. Screenshot it (single-use, expires in ~2 minutes).
-3. In Aera, tap **Upload QR screenshot** and pick it.
+   ```bash
+   dsh web --host <your-tailscale-or-lan-ip>
+   # or via npx:
+   npx @deepseek-ai/dsh@latest web --host <your-tailscale-or-lan-ip>
+   ```
 
-If DSH Web shows `http://127.0.0.1:3080/?token=...` and hides QR login, restart it bound to your Tailscale or LAN IP (one concrete IPv4/IPv6; wildcards like `0.0.0.0` are rejected):
+3. **Pair in Aera** using either option:
+   - **QR screenshot (recommended):** In DSH Web, open **Settings > Remote connection > QR code login > Create QR code**, take a screenshot (single-use, expires in ~2 minutes), then tap **Upload QR screenshot** in Aera.
+   - **Launch link:** Copy the tokenized URL from DSH Web (for example, `http://<tailscale-ip>:3080/?token=...` or `https://your-host/?token=...`), paste it in Aera, and tap **Connect**.
 
-```bash
-dsh web --host <your-tailscale-or-lan-ip>
-# or via npx:
-npx @deepseek-ai/dsh@latest web --host <your-tailscale-or-lan-ip>
-```
-
-Behind an HTTPS reverse proxy, pass `--public-url https://your-host --trusted-host your-host`.
+If the phone times out connecting to port `3080`, allow inbound TCP `3080` in your PC firewall for your Tailscale or private network only (do not expose it to the public internet).
 
 HTTP is allowed for loopback, RFC1918 LAN, `.local`, `.ts.net`, and `100.64.0.0/10` (Tailscale). Use HTTPS for public hosts.
 
