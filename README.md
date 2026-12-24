@@ -39,6 +39,8 @@ Download the APK from the [Releases](https://github.com/javkjc/aera/releases) pa
 2. Screenshot it (single-use, expires in ~2 minutes).
 3. In Aera, tap **Upload QR screenshot** and pick it.
 
+If DSH Web shows `http://127.0.0.1:3080/?token=...` (and hides QR login), configure DSH Web to listen on your Tailscale or LAN IP (via **Settings > Remote connection > Open configuration file**) and restart it. You can also replace `127.0.0.1` with that IP in the launch link if DSH is already listening on it.
+
 HTTP is allowed for loopback, RFC1918 LAN, `.local`, `.ts.net`, and `100.64.0.0/10` (Tailscale). Use HTTPS for public hosts.
 
 ## Build
