@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android network_security_config does not support CIDR wildcards for RFC1918 LAN
+  or Tailscale CGNAT (100.64.0.0/10) IPv4 addresses. Cleartext remains permitted here
+  so local/Tailscale DSH hosts continue working; see NetworkPolicy.isPublicCleartextHttp()
+  for flagging public http:// hosts in app UI.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

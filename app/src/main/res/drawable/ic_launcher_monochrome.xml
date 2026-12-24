@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A1 Swept Twin Fins, single-color alpha mask for themed icons. -->
+    <path
+        android:pathData="M27.4,46.9 A27.5,27.5 0 0 1 77.8,39.3"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="8.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="180">
+        <path
+            android:pathData="M27.4,46.9 A27.5,27.5 0 0 1 77.8,39.3"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="8.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M43.7,54 A10.3,10.3 0 1 0 64.3,54 A10.3,10.3 0 1 0 43.7,54 Z" />
+</vector>
