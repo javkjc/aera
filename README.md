@@ -43,6 +43,8 @@ If DSH Web shows `http://127.0.0.1:3080/?token=...` and hides QR login, restart 
 
 ```bash
 dsh --profile web --host <your-tailscale-or-lan-ip>
+# or via npx:
+npx @deepseek-ai/dsh@latest web --host <your-tailscale-or-lan-ip>
 ```
 
 Behind an HTTPS reverse proxy, pass `--public-url https://your-host --trusted-host your-host`.
