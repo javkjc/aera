@@ -1,86 +1,46 @@
-<p align="center">
-  <img src="docs/aera-icon.png" alt="Aera" width="88" height="88" />
-</p>
+# Aera
 
-<h1 align="center">Aera</h1>
+Android client for DeepSeek Harness (DSH). Built with Kotlin and Jetpack Compose.
 
-<p align="center">
-  Android client for DeepSeek Harness (DSH). Built with Kotlin, Jetpack Compose, and Material 3.
-</p>
+Connects directly to your own DSH Web host over LAN, Tailscale, VPN, or HTTPS. Launch links and saved hosts are encrypted with Android Keystore (AES-256-GCM).
 
-## What it does
+## Features
 
-Aera connects directly to a reachable DSH Web host over LAN, Tailscale, VPN, or HTTPS. There is no cloud relay. Saved credentials are encrypted on-device with Android Keystore (AES-256-GCM).
-
-### Key capabilities
-
-- **Chat & streaming**: Live WebSocket streaming (`session/follow`), Markdown and code blocks, image/file uploads with progress, voice input, per-session drafts, and edit-to-fork.
-- **Approvals & trajectory**: Inspect tool calls, shell/patch cards, reasoning steps, and token usage. Approve or reject tool requests and answer blocking prompts.
-- **Sessions & backups**: Pin, archive/restore, rename, in-chat search, Markdown/JSON export, offline cached viewing, and ZIP backup/restore.
-- **Workspace & logs**: Browse project directories, search workspace files, preview images/binaries, and view JSONL session logs.
-- **Jobs & schedules**: Watch or stop background jobs (`job/list|follow|kill`) and create, edit, run, or delete schedules.
-- **Settings & extensions**: Friendly editors for DSH settings namespaces (plus raw JSON mode), Plugins, Agent Presets, MCP Servers, Connectors & Marketplace, Skills, and Remote & devices.
-- **Multi-host**: Save multiple DSH hosts and switch between them in **Settings > Connection**.
-- **Background turns & notifications**: Foreground `dataSync` service keeps active turns connected while backgrounded, with separate channels for turn completion and approvals/questions.
-- **Share target**: Share plain text from other Android apps directly into a chat draft.
-
-## Screenshots
-
-Place sanitized screenshots in `docs/screenshots/` and link them here before publishing a release.
+- Live WebSocket streaming (`session/follow`), Markdown, code blocks, image/file attachments, voice input, drafts, edit-to-fork
+- Tool call/diff cards, reasoning steps, token usage, approvals, and user questions
+- Pin, archive/restore, rename, in-chat search, Markdown/JSON export, offline cache, ZIP backup/restore
+- Workspace file browser, search, image/binary preview, and JSONL session log viewer
+- Jobs (`job/list|follow|kill`) and schedules (create, edit, run, delete)
+- DSH settings editor (generated forms + raw JSON), plugins, agent presets, MCP servers, connectors, skills, remote devices
+- Multiple saved DSH hosts with switching in Settings > Connection
+- Background foreground service (`dataSync`) with turn-completion and approval notifications
+- Text share target (`ACTION_SEND`)
 
 ## Requirements
 
-- Android 8.0+ (API 26+)
-- A reachable DSH Web host (LAN, Tailscale, VPN, or HTTPS)
-- To build from source: JDK 17+, Android SDK 35, Build-Tools 35.0.0
+- Android 8.0+ (API 26)
+- Reachable DSH Web host
+- To build: JDK 17+, Android SDK 35, Build-Tools 35.0.0
 
-## Connecting to a DSH host
+## Connect
 
-### Launch link
-1. Copy the launch link from your DSH Web host (`https://your-host/?token=...` or `http://<tailscale-ip>:<port>/?token=...`).
-2. Open Aera, paste the link, and tap **Connect**.
+**Launch link**
+1. Copy the launch link from DSH Web (`https://your-host/?token=...`).
+2. Paste it in Aera and tap **Connect**.
 
-### QR screenshot
-1. In DSH Web, open **Settings > Remote connection > QR code login > Create QR code**.
-2. Take a screenshot of the QR code (single-use, expires in ~2 minutes).
-3. In Aera, tap **Upload QR screenshot** and select the image.
+**QR screenshot**
+1. In DSH Web, go to **Settings > Remote connection > QR code login > Create QR code**.
+2. Screenshot it (single-use, expires in ~2 minutes).
+3. In Aera, tap **Upload QR screenshot** and pick it.
 
-### Network notes
-- Loopback, RFC1918 LAN (`10.x`, `172.16-31.x`, `192.168.x`), `.local`, `.ts.net`, and Tailscale CGNAT (`100.64.0.0/10`) hosts work over `http://` or `https://`.
-- For public internet hosts, put DSH behind HTTPS (for example, Cloudflare Tunnel, Caddy, or Nginx). Aera warns on public cleartext `http://` URLs.
+HTTP is allowed for loopback, RFC1918 LAN, `.local`, `.ts.net`, and `100.64.0.0/10` (Tailscale). Use HTTPS for public hosts.
 
-## Build and test
+## Build
 
 ```bash
-# Unit tests
 ./gradlew testDebugUnitTest
-
-# Debug APK -> app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleDebug
-
-# R8-minified release APK -> app/build/outputs/apk/release/app-release-unsigned.apk
-./gradlew assembleRelease
+./gradlew assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease  # app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-Keep release keystores (`*.jks`, `*.keystore`) and passwords out of git.
-
-## Layout
-
-```text
-app/src/main/java/com/zeren/aera/
-├── MainActivity.kt             # App shell, navigation drawer, routing, intents
-├── Notifications.kt            # Notification channels and session deep-links
-├── TurnForegroundService.kt    # Foreground service for active background turns
-├── AppDiagnostics.kt           # Local redacted crash log
-├── data/                       # DSH RPC/WebSocket client, Keystore cipher, storage
-└── ui/
-    ├── DshDesign.kt            # Theme palette and typography tokens
-    ├── components/             # Shared UI controls and update banner
-    ├── dialogs/                # Pickers, approvals, questions, search, schedules
-    ├── screens/                # Onboarding, Chats, Chat, Jobs, Settings, Storage
-    └── sheets/                 # Session info, Trajectory, Agents, Usage
-```
-
-## CI
-
-`.github/workflows/android.yml` runs `./gradlew --no-daemon testDebugUnitTest assembleDebug` on pushes and pull requests and uploads `aera-debug`.
+CI runs `testDebugUnitTest` and `assembleDebug` on pushes and PRs (`.github/workflows/android.yml`).
