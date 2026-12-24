@@ -1,4 +1,4 @@
-# R8 / ProGuard rules for DSH Mobile
+# R8 / ProGuard rules for Aera
 
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses

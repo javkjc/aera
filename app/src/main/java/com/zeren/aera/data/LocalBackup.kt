@@ -72,9 +72,9 @@ fun encodeLocalBackup(backup: LocalBackup, exportedAtMs: Long): String = buildJs
 
 fun decodeLocalBackup(raw: String): LocalBackup {
     val root = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
-        ?: throw IllegalArgumentException("Not a valid DSH Mobile backup file")
+        ?: throw IllegalArgumentException("Not a valid Aera backup file")
     if (root["schema"]?.jsonPrimitive?.contentOrNull != LOCAL_BACKUP_SCHEMA) {
-        throw IllegalArgumentException("Unsupported DSH Mobile backup version")
+        throw IllegalArgumentException("Unsupported Aera backup version")
     }
     val settings = root["settings"] as? JsonObject ?: JsonObject(emptyMap())
     val drafts = root["drafts"] as? JsonObject

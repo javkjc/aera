@@ -31,7 +31,7 @@ import kotlin.math.min
 
 internal fun copyText(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("DSH Mobile message", text))
+    clipboard.setPrimaryClip(ClipData.newPlainText("Aera message", text))
     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
 }
 

@@ -107,7 +107,7 @@ fun readChatBackupArchive(
 ): List<RestoredChat> {
     ZipFile(archive).use { outer ->
         val manifestEntry = outer.getEntry("manifest.json")
-            ?: throw DshException("Not a DSH Mobile chat backup (manifest missing)")
+            ?: throw DshException("Not an Aera chat backup (manifest missing)")
         val manifestText = outer.getInputStream(manifestEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
         val (createdAt, entries) = parseChatBackupManifest(manifestText)
         val restored = mutableListOf<RestoredChat>()

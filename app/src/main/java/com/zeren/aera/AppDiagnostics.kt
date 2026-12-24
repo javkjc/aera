@@ -81,7 +81,7 @@ internal object AppDiagnostics {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
         return buildString {
-            appendLine("DSH Mobile diagnostics")
+            appendLine("Aera diagnostics")
             appendLine("generated=${stamp()}")
             appendLine("versionName=${info.versionName}")
             appendLine("versionCode=$code")
@@ -97,6 +97,6 @@ internal object AppDiagnostics {
 
     fun copyDiagnostics(context: Context) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("DSH Mobile diagnostics", diagnosticsText(context)))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Aera diagnostics", diagnosticsText(context)))
     }
 }
