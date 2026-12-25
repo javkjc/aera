@@ -45,7 +45,7 @@ Do **not** download `*-release-unsigned.apk` (Android will not install unsigned 
    ```
 
 3. **Pair in Aera** using either option:
-   - **QR screenshot (recommended):** In DSH Web, open **Settings > Remote connection > QR code login > Create QR code**, take a screenshot (single-use, expires in ~2 minutes), then tap **Upload QR screenshot** in Aera.
+   - **QR code (recommended):** In DSH Web, open **Settings > Remote connection > QR code login > Create QR code** (single-use, expires in ~2 minutes), then tap **Scan QR code** or **Upload QR screenshot** in Aera.
    - **Launch link:** Copy the tokenized URL from DSH Web (for example, `http://<tailscale-ip>:3080/?token=...` or `https://your-host/?token=...`), paste it in Aera, and tap **Connect**.
 
 If the phone times out connecting to port `3080`, allow inbound TCP `3080` in your PC firewall for your Tailscale or private network only (do not expose it to the public internet).
@@ -98,7 +98,6 @@ Issues and PRs are welcome. Before opening a PR:
 
 ## Ideas for PRs
 
-- CameraX QR scanner (alongside screenshot upload)
 - Home-screen widgets (Glance)
 - Instrumented UI smoke tests
 - Localization and accessibility pass

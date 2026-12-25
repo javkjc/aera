@@ -1,5 +1,7 @@
 package com.zeren.aera
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +36,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.zeren.aera.data.DshLink
 import com.zeren.aera.data.SessionRow
 import com.zeren.aera.data.isPublicCleartextHttp
 import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
+import com.zeren.aera.ui.QrScannerScreen
 import com.zeren.aera.ui.decodeQrFromImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +64,7 @@ internal fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     var qrError by remember { mutableStateOf<String?>(null) }
     var qrDecoding by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
     val qrPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             qrDecoding = true
@@ -81,6 +86,25 @@ internal fun OnboardingScreen(
             }
         }
     }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            qrError = null
+            showQrScanner = true
+        } else {
+            qrError = "Camera permission is required to scan a QR code. You can still upload a QR screenshot."
+        }
+    }
+    if (showQrScanner) {
+        QrScannerScreen(
+            onDecoded = { decoded ->
+                showQrScanner = false
+                qrError = null
+                onQrDecoded(decoded)
+            },
+            onCancel = { showQrScanner = false },
+        )
+        return
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -92,7 +116,7 @@ internal fun OnboardingScreen(
         Text("Aera", fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Connect to any DSH Web you can reach — LAN, Tailscale, another VPN, or a cloud VM. Paste its launch link, or upload a screenshot of DSH's built-in QR code.",
+            "Connect to any DSH Web you can reach — LAN, Tailscale, another VPN, or a cloud VM. Paste its launch link, or scan or upload DSH's built-in QR code.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
         )
         Spacer(Modifier.height(24.dp))
@@ -134,6 +158,21 @@ internal fun OnboardingScreen(
         }
         Spacer(Modifier.height(10.dp))
         OutlinedButton(
+            onClick = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    qrError = null
+                    showQrScanner = true
+                } else {
+                    cameraPermission.launch(Manifest.permission.CAMERA)
+                }
+            },
+            enabled = !busy && !qrDecoding,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            Text("Scan QR code")
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
             onClick = { qrPicker.launch("image/*") },
             enabled = !busy && !qrDecoding,
             modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -146,7 +185,7 @@ internal fun OnboardingScreen(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "QR: in DSH Web open Settings → Remote connection → QR code login → Create QR code, then upload a screenshot of it here. One-use; expires in ~2 minutes.",
+            "QR: in DSH Web open Settings → Remote connection → QR code login → Create QR code, then scan it or upload a screenshot of it here. One-use; expires in ~2 minutes.",
             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
