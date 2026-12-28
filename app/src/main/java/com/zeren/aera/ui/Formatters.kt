@@ -3,6 +3,7 @@ package com.zeren.aera
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -80,7 +81,7 @@ internal fun formatTokenCount(value: Long): String = when {
 internal val prettyJsonCodec = Json { prettyPrint = true }
 
 internal fun prettyJson(raw: String): String = try {
-    prettyJsonCodec.parseToJsonElement(raw).toString()
+    prettyJsonCodec.encodeToString(JsonElement.serializer(), prettyJsonCodec.parseToJsonElement(raw))
 } catch (t: Throwable) {
     raw
 }

@@ -105,6 +105,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -123,7 +128,13 @@ internal fun MessageBubble(
     if (line.role != "user") {
         // Assistant prose sits directly on the background — cards are reserved for structured output.
         Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-            MarkdownText(line.text, artifactHosts = artifactHosts)
+            if (line.images.isNotEmpty()) {
+                SentImageGrid(client, sessionId, line.images, horizontalAlignment = Alignment.Start)
+                if (line.text.isNotBlank()) Spacer(Modifier.height(6.dp))
+            }
+            if (line.text.isNotBlank()) {
+                MarkdownText(line.text, artifactHosts = artifactHosts)
+            }
             if (streaming) {
                 Text("typing…", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
             } else if (line.timeMs != null || line.text.isNotBlank()) {
@@ -369,7 +380,12 @@ internal fun sentImageGridColumns(count: Int): Int = when {
 }
 
 @Composable
-private fun SentImageGrid(client: DshClient, sessionId: String, images: List<ChatImage>) {
+private fun SentImageGrid(
+    client: DshClient,
+    sessionId: String,
+    images: List<ChatImage>,
+    horizontalAlignment: Alignment.Horizontal = Alignment.End,
+) {
     if (images.isEmpty()) return
     val columns = sentImageGridColumns(images.size)
     val tileSize = when (columns) {
@@ -379,7 +395,7 @@ private fun SentImageGrid(client: DshClient, sessionId: String, images: List<Cha
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
-        horizontalAlignment = Alignment.End,
+        horizontalAlignment = horizontalAlignment,
     ) {
         images.chunked(columns).forEach { rowImages ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -406,7 +422,12 @@ internal fun AttachmentImage(
     LaunchedEffect(cacheKey) {
         if (bitmap != null) return@LaunchedEffect
         try {
-            val data = withContext(Dispatchers.IO) { client.attachmentData(sessionId, image) }
+            val data = withContext(Dispatchers.IO) {
+                val inline = runCatching {
+                    Json.parseToJsonElement(image.refJson).jsonObject["data"]?.jsonPrimitive?.contentOrNull
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                inline ?: client.attachmentData(sessionId, image)
+            }
             val bytes = Base64.decode(data, Base64.DEFAULT)
             val decoded = decodeOrientedBitmap(bytes)
             if (decoded != null) {
@@ -622,6 +643,58 @@ internal fun toolSummary(detail: String?): String? {
     }
 }
 
+private fun humanizeToolKey(key: String): String {
+    val words = key.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .split(' ')
+        .filter { it.isNotBlank() }
+    if (words.isEmpty()) return key
+    val acronyms = setOf("api", "url", "urls", "id", "ids", "json", "html", "http", "llm", "ui")
+    return words.mapIndexed { index, word ->
+        val lower = word.lowercase()
+        when {
+            lower in acronyms -> lower.uppercase()
+            index == 0 -> lower.replaceFirstChar { it.uppercaseChar() }
+            else -> lower
+        }
+    }.joinToString(" ")
+}
+
+private fun formatToolDetailValue(value: JsonElement): String = when (value) {
+    is JsonNull -> "null"
+    is JsonPrimitive -> value.contentOrNull ?: value.toString()
+    is JsonArray -> {
+        if (value.isEmpty()) {
+            "[]"
+        } else if (value.size <= 3 && value.all { it is JsonPrimitive }) {
+            value.joinToString(", ") { (it as JsonPrimitive).contentOrNull ?: it.toString() }
+        } else {
+            val compact = value.toString()
+            if (compact.length <= 120) compact else "[${value.size} items]"
+        }
+    }
+    is JsonObject -> {
+        if (value.isEmpty()) {
+            "{}"
+        } else {
+            val compact = value.toString()
+            if (compact.length <= 120) compact else "{${value.size} fields}"
+        }
+    }
+}
+
+internal fun parseToolDetailEntries(detail: String?): List<Pair<String, String>>? {
+    if (detail.isNullOrBlank()) return null
+    val obj = runCatching { Json.parseToJsonElement(detail) as? JsonObject }.getOrNull() ?: return null
+    if (obj.isEmpty()) return null
+    return obj.entries.map { (key, value) ->
+        val label = humanizeToolKey(key)
+        val formatted = if (isSensitiveSettingKey(key)) "••••••••" else formatToolDetailValue(value)
+        label to formatted
+    }
+}
+
 @Composable
 internal fun ToolCallRow(line: ChatLine, startExpanded: Boolean = false) {
     val patchFiles = remember(line.text, line.detail) { patchDiffForTool(line.text, line.detail) }
@@ -635,7 +708,9 @@ internal fun ToolCallRow(line: ChatLine, startExpanded: Boolean = false) {
         return
     }
     var expanded by remember(line.seq, line.detail, startExpanded) { mutableStateOf(startExpanded) }
+    var rawArgs by remember(line.seq, line.detail) { mutableStateOf(false) }
     val summary = remember(line.detail) { toolSummary(line.detail) }
+    val detailEntries = remember(line.detail) { parseToolDetailEntries(line.detail) }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
@@ -676,13 +751,120 @@ internal fun ToolCallRow(line: ChatLine, startExpanded: Boolean = false) {
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 ) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        if (detailEntries != null) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "ARGUMENTS",
+                                    Modifier.weight(1f),
+                                    style = DshType.Caption.copy(
+                                        color = DshPalette.TextMuted,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50.dp),
+                                    color = DshPalette.SurfaceHigh,
+                                    border = BorderStroke(1.dp, DshPalette.Outline.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50.dp))
+                                        .clickable { rawArgs = !rawArgs },
+                                ) {
+                                    Text(
+                                        if (rawArgs) "Fields" else "{ } Raw",
+                                        Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        style = DshType.Caption.copy(
+                                            color = DshPalette.TextSecondary,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (rawArgs) {
+                                Text(
+                                    prettyJson(line.detail.orEmpty()),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = DshPalette.CodeText,
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    detailEntries.forEach { (label, value) ->
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                            Text(
+                                                label,
+                                                Modifier.widthIn(min = 72.dp, max = 118.dp).padding(end = 8.dp),
+                                                style = DshType.Caption.copy(
+                                                    color = DshPalette.TextMuted,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                value,
+                                                Modifier.weight(1f),
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                lineHeight = 16.sp,
+                                                color = DshPalette.CodeText,
+                                                maxLines = 6,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                line.detail?.takeIf { it.isNotBlank() }?.let(::prettyJson) ?: "(no arguments)",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                val resultText = line.result
+                if (!resultText.isNullOrBlank()) {
                     Text(
-                        line.detail ?: "(no arguments)",
-                        Modifier.padding(10.dp),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp, lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (line.resultIsError) "RESULT · ERROR" else "RESULT",
+                        Modifier.padding(top = 8.dp, bottom = 3.dp),
+                        style = DshType.Caption.copy(
+                            color = if (line.resultIsError) DshPalette.Danger else DshPalette.TextMuted,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     )
+                    Surface(
+                        color = DshPalette.ToolBackground,
+                        shape = RoundedCornerShape(8.dp),
+                        border = if (line.resultIsError) {
+                            BorderStroke(1.dp, DshPalette.Danger.copy(alpha = 0.45f))
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val capped = remember(resultText) {
+                            val trimmed = resultText.trim()
+                            if (trimmed.length > 1500) trimmed.take(1500) + "\n… (truncated)" else trimmed
+                        }
+                        Text(
+                            capped,
+                            Modifier.padding(10.dp),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = if (line.resultIsError) DshPalette.Danger else DshPalette.CodeText,
+                            maxLines = 18,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

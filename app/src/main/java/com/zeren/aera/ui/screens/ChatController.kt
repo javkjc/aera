@@ -3,6 +3,7 @@ package com.zeren.aera
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.zeren.aera.data.AppPreferences
 import com.zeren.aera.data.ApprovalRequest
 import com.zeren.aera.data.ChatLine
 import com.zeren.aera.data.CommandDescriptor
@@ -15,9 +16,11 @@ import com.zeren.aera.data.ModelGroup
 import com.zeren.aera.data.PendingUserQuestionView
 import com.zeren.aera.data.PermissionOption
 import com.zeren.aera.data.PendingSend
+import com.zeren.aera.data.PersistedModelRestore
 import com.zeren.aera.data.PromptImage
 import com.zeren.aera.data.QuestionRequest
 import com.zeren.aera.data.QueueItem
+import com.zeren.aera.data.SavedChatModel
 import com.zeren.aera.data.SessionProjectionSnapshot
 import com.zeren.aera.data.SessionRow
 import com.zeren.aera.data.SettingsSnapshot
@@ -25,7 +28,9 @@ import com.zeren.aera.data.SettledUserQuestionView
 import com.zeren.aera.data.TurnOutlineEntry
 import com.zeren.aera.data.UploadedFile
 import com.zeren.aera.data.activeAtTokenEnd
+import com.zeren.aera.data.findConfiguredImageModel
 import com.zeren.aera.data.formatFileMention
+import com.zeren.aera.data.isImageGenerationRequest
 import com.zeren.aera.data.parseSessionProjectionValues
 import com.zeren.aera.data.parseUserQuestionsProjection
 import kotlinx.coroutines.CancellationException
@@ -35,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -156,6 +162,9 @@ internal class ChatController(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     initialOutbox: PendingSend? = null,
     private val onSaveOutbox: (PendingSend?) -> Unit = {},
+    private val onSavePendingModelRestore: (String, String, String, String?) -> Unit = { _, _, _, _ -> },
+    private val onLoadPendingModelRestore: (String) -> PersistedModelRestore? = { null },
+    private val onClearPendingModelRestore: (String) -> Unit = {},
 ) {
     constructor(
         client: DshClient,
@@ -173,6 +182,9 @@ internal class ChatController(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         initialOutbox: PendingSend? = null,
         onSaveOutbox: (PendingSend?) -> Unit = {},
+        onSavePendingModelRestore: (String, String, String, String?) -> Unit = { _, _, _, _ -> },
+        onLoadPendingModelRestore: (String) -> PersistedModelRestore? = { null },
+        onClearPendingModelRestore: (String) -> Unit = {},
     ) : this(
         gateway = DshClientChatRpcGateway(client),
         initialSession = initialSession,
@@ -189,6 +201,9 @@ internal class ChatController(
         ioDispatcher = ioDispatcher,
         initialOutbox = initialOutbox,
         onSaveOutbox = onSaveOutbox,
+        onSavePendingModelRestore = onSavePendingModelRestore,
+        onLoadPendingModelRestore = onLoadPendingModelRestore,
+        onClearPendingModelRestore = onClearPendingModelRestore,
     )
 
     var session: SessionRow = initialSession
@@ -219,6 +234,7 @@ internal class ChatController(
     var catalogLoading by mutableStateOf(false)
     var catalogError by mutableStateOf<String?>(null)
     var modelApplying by mutableStateOf(false)
+    private var pendingRestoreModel: SavedChatModel? = null
     var eventClientId by mutableStateOf<String?>(null)
     var question by mutableStateOf<QuestionRequest?>(null)
     var questionRemainingMs by mutableStateOf<Long?>(null)
@@ -283,14 +299,16 @@ internal class ChatController(
             input.drop(1)
         } else null
 
-    val effectiveEffort: String?
+    private val currentModelChoice: ModelChoice?
         get() {
             val allModelChoices = catalog.flatMap { it.models }
-            val currentModelChoice = allModelChoices.firstOrNull {
+            return allModelChoices.firstOrNull {
                 it.model == modelName && (modelProvider.isBlank() || it.provider == modelProvider)
             } ?: allModelChoices.firstOrNull { it.model == modelName }
-            return modelEffort?.takeIf { it.isNotBlank() } ?: currentModelChoice?.defaultEffort
         }
+
+    val effectiveEffort: String?
+        get() = modelEffort?.takeIf { it.isNotBlank() } ?: currentModelChoice?.defaultEffort
 
     val ctxPct: Int?
         get() {
@@ -501,6 +519,9 @@ internal class ChatController(
         if (effects.refreshQueue) refreshQueue()
         if (effects.refreshContinuation) refreshContinuation()
         if (effects.refreshUserQuestionProjection) refreshUserQuestionProjection()
+        if (current.sending && !next.sending) {
+            restoreModelAfterDelegationIfNeeded()
+        }
     }
 
     suspend fun checkInitialRunning() {
@@ -691,7 +712,10 @@ internal class ChatController(
                 pendingImages = emptyList()
                 pendingFiles = emptyList()
                 error = t.message ?: t.javaClass.simpleName
-                if (!wasSending) sending = false
+                if (!wasSending) {
+                    sending = false
+                    restoreModelAfterDelegationIfNeeded()
+                }
             }
         }
     }
@@ -1055,6 +1079,144 @@ internal class ChatController(
                 sessionActionError = t.message ?: t.javaClass.simpleName
             } finally {
                 sessionActionBusy = false
+            }
+        }
+    }
+
+    suspend fun maybeDelegateToImageModel(
+        prompt: String,
+        imageProvider: String,
+        imageModelId: String,
+    ): Boolean {
+        if (!isImageGenerationRequest(prompt)) {
+            return false
+        }
+        if (catalog.isEmpty()) {
+            val fetched = try {
+                withTimeoutOrNull(2_000L) {
+                    withContext(ioDispatcher) { gateway.modelCatalog() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (!fetched.isNullOrEmpty()) {
+                catalog = fetched
+            }
+        }
+        val target = findConfiguredImageModel(catalog, imageProvider, imageModelId) ?: return false
+        val currentChoice = currentModelChoice ?: return false
+        if (currentChoice.provider.equals(target.provider, ignoreCase = true) &&
+            currentChoice.model == target.model
+        ) {
+            return false
+        }
+        val savedModel = pendingRestoreModel ?: SavedChatModel(
+            choice = currentChoice,
+            effort = effectiveEffort,
+        )
+        pendingRestoreModel = savedModel
+        modelApplying = true
+        return try {
+            val resolved = withTimeoutOrNull(2_000L) {
+                withContext(ioDispatcher) {
+                    gateway.selectModel(session.id, target, target.defaultEffort)
+                }
+            }
+            if (resolved != null) {
+                modelName = resolved
+                modelProvider = target.provider
+                modelEffort = target.defaultEffort
+                runCatching {
+                    onSavePendingModelRestore(
+                        session.id,
+                        savedModel.choice.provider,
+                        savedModel.choice.model,
+                        savedModel.effort,
+                    )
+                }
+                true
+            } else {
+                pendingRestoreModel = null
+                false
+            }
+        } catch (e: CancellationException) {
+            pendingRestoreModel = null
+            throw e
+        } catch (_: Throwable) {
+            pendingRestoreModel = null
+            false
+        } finally {
+            modelApplying = false
+        }
+    }
+
+    fun restoreModelAfterDelegationIfNeeded() {
+        val saved = pendingRestoreModel ?: return
+        pendingRestoreModel = null
+        scope.launch {
+            var completed = false
+            try {
+                val resolved = withContext(ioDispatcher) {
+                    gateway.selectModel(session.id, saved.choice, saved.effort)
+                }
+                modelName = resolved
+                modelProvider = saved.choice.provider
+                modelEffort = saved.effort
+                completed = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort restore; clear persisted entry so a failed restore isn't retried forever.
+                completed = true
+            } finally {
+                if (completed) {
+                    runCatching { onClearPendingModelRestore(session.id) }
+                }
+            }
+        }
+    }
+
+    suspend fun recoverPendingImageModelRestoreIfNeeded() {
+        val pending = onLoadPendingModelRestore(session.id) ?: return
+        var completed = false
+        try {
+            if (catalog.isEmpty()) {
+                val fetched = try {
+                    withTimeoutOrNull(2_000L) {
+                        withContext(ioDispatcher) { gateway.modelCatalog() }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+                if (!fetched.isNullOrEmpty()) {
+                    catalog = fetched
+                }
+            }
+            val savedChoice = findConfiguredImageModel(catalog, pending.provider, pending.model)
+            if (savedChoice != null) {
+                val resolved = withTimeoutOrNull(2_000L) {
+                    withContext(ioDispatcher) {
+                        gateway.selectModel(session.id, savedChoice, pending.effort)
+                    }
+                }
+                if (resolved != null) {
+                    modelName = resolved
+                    modelProvider = savedChoice.provider
+                    modelEffort = pending.effort
+                }
+            }
+            completed = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            completed = true
+        } finally {
+            if (completed) {
+                runCatching { onClearPendingModelRestore(session.id) }
             }
         }
     }

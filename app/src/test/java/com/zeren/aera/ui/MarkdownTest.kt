@@ -120,4 +120,70 @@ class MarkdownTest {
         assertNull(probeArtifactSize("https://dsh.example/notes.txt", allowed) { calls++; 1L })
         assertEquals(2, calls)
     }
+
+    @Test
+    fun parseMarkdownEmitsImageBlockForStandaloneImagesAndKeepsSurroundingProse() {
+        val sampleDataUrl = "data:image/png;base64,iVBORw0KGgo="
+        val blocks = parseMarkdown(
+            "Intro prose.\n" +
+                "![Aera image-choice question sample](https://example.com/sample.png)\n" +
+                "Middle prose.\n\n" +
+                "![chart]($sampleDataUrl)\n" +
+                "Trailing prose.",
+        )
+        assertEquals(
+            listOf(
+                MdBlock.Paragraph("Intro prose."),
+                MdBlock.Image("Aera image-choice question sample", "https://example.com/sample.png"),
+                MdBlock.Paragraph("Middle prose."),
+                MdBlock.Image("chart", sampleDataUrl),
+                MdBlock.Paragraph("Trailing prose."),
+            ),
+            blocks,
+        )
+    }
+
+    @Test
+    fun parseMarkdownUsesFallbackAltWhenBlank() {
+        val blocks = parseMarkdown("  ![](https://example.com/a.png)  ")
+        assertEquals(listOf(MdBlock.Image("image", "https://example.com/a.png")), blocks)
+    }
+
+    @Test
+    fun renderableMarkdownImageUrlPolicyChecksSchemeAndHost() {
+        assertTrue(isRenderableMarkdownImageUrl("https://example.com/sample.png"))
+        assertTrue(isRenderableMarkdownImageUrl("http://127.0.0.1:3080/chart.png"))
+        assertTrue(isRenderableMarkdownImageUrl("http://localhost:8080/chart.png"))
+        assertTrue(isRenderableMarkdownImageUrl("http://100.64.1.2:3080/chart.png"))
+        assertTrue(isRenderableMarkdownImageUrl("http://devbox.tail1234.ts.net/chart.png"))
+        assertTrue(isRenderableMarkdownImageUrl("data:image/png;base64,iVBORw0KGgo="))
+        assertTrue(isRenderableMarkdownImageUrl("DATA:IMAGE/JPEG;BASE64,/9j/4AAQ"))
+
+        assertFalse(isRenderableMarkdownImageUrl(""))
+        assertFalse(isRenderableMarkdownImageUrl("   "))
+        assertFalse(isRenderableMarkdownImageUrl("http://example.com/sample.png"))
+        assertFalse(isRenderableMarkdownImageUrl("file:///sdcard/sample.png"))
+        assertFalse(isRenderableMarkdownImageUrl("javascript:alert(1)"))
+        assertFalse(isRenderableMarkdownImageUrl("C:\\Users\\alice\\sample.png"))
+        assertFalse(isRenderableMarkdownImageUrl("data:text/plain;base64,aGVsbG8="))
+        assertFalse(isRenderableMarkdownImageUrl("data:image/png,not-base64"))
+    }
+
+    @Test
+    fun decodeDataImageBase64DecodesValidAndRejectsMalformedOrOversized() {
+        val payload = byteArrayOf(1, 2, 3, 4, 5)
+        val encoded = java.util.Base64.getEncoder().encodeToString(payload)
+        val decoded = decodeDataImageBase64("data:image/png;base64,$encoded")
+        assertTrue(payload.contentEquals(decoded))
+
+        val uppercase = decodeDataImageBase64("DATA:IMAGE/PNG;BASE64,$encoded")
+        assertTrue(payload.contentEquals(uppercase))
+
+        assertNull(decodeDataImageBase64("data:text/plain;base64,$encoded"))
+        assertNull(decodeDataImageBase64("data:image/png;base64,"))
+        assertNull(decodeDataImageBase64("data:image/;base64,$encoded"))
+        assertNull(decodeDataImageBase64("data:image/png;base64,!!!not-base64!!!"))
+        assertNull(decodeDataImageBase64("https://example.com/sample.png"))
+        assertNull(decodeDataImageBase64("data:image/png;base64,$encoded", maxBytes = 4))
+    }
 }

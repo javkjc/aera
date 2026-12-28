@@ -1,27 +1,30 @@
 package com.zeren.aera
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,10 +42,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.zeren.aera.data.AgentPreset
 import com.zeren.aera.data.AgentPresetDocument
@@ -62,6 +65,7 @@ internal fun SettingsAgentPresetsPage(client: DshClient, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
+    var query by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf<AgentPreset?>(null) }
     var document by remember { mutableStateOf<AgentPresetDocument?>(null) }
     var docLoading by remember { mutableStateOf(false) }
@@ -98,6 +102,16 @@ internal fun SettingsAgentPresetsPage(client: DshClient, onBack: () -> Unit) {
         }
     }
 
+    val needle = query.trim()
+    val filteredPresets = remember(presets, needle) {
+        if (needle.isEmpty()) presets
+        else presets.filter { preset ->
+            preset.name.contains(needle, ignoreCase = true) ||
+                preset.id.contains(needle, ignoreCase = true) ||
+                preset.description?.contains(needle, ignoreCase = true) == true
+        }
+    }
+
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         SettingsSubpageHeader("Agent presets", "Roster and read-only prompt documents", onBack)
         when {
@@ -114,27 +128,84 @@ internal fun SettingsAgentPresetsPage(client: DshClient, onBack: () -> Unit) {
                 Text(error ?: "Could not load presets", color = DshPalette.Danger, style = DshType.BodySmall)
                 TextButton(onClick = { reload += 1 }) { Text("Retry") }
             }
-            else -> {
+            else -> Column(Modifier.fillMaxSize()) {
+                if (presets.size > 5) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = DshPalette.Surface,
+                        border = BorderStroke(1.dp, DshPalette.Divider),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = DshPalette.TextMuted,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Box(Modifier.weight(1f).padding(horizontal = 10.dp).padding(vertical = 10.dp)) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        "Search agent presets",
+                                        style = DshType.BodySmall.copy(color = DshPalette.TextMuted.copy(alpha = 0.75f)),
+                                    )
+                                }
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    singleLine = true,
+                                    textStyle = DshType.BodySmall.copy(color = DshPalette.Text),
+                                    cursorBrush = SolidColor(DshPalette.Amber),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Clear search",
+                                        tint = DshPalette.TextMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "${presets.size} presets · tap to view prompt",
+                        if (needle.isEmpty()) "${presets.size} presets · tap to view prompt"
+                        else "${filteredPresets.size} of ${presets.size} presets",
                         Modifier.weight(1f),
                         style = DshType.Meta.copy(color = DshPalette.TextMuted),
                     )
                     TextButton(onClick = { reload += 1 }) { Text("Refresh") }
                 }
                 if (presets.isEmpty()) {
-                    Text(
-                        "No agent presets reported by this host.",
-                        Modifier.padding(24.dp),
-                        style = DshType.BodySmall.copy(color = DshPalette.TextMuted),
+                    SettingsEmptyState(
+                        icon = Icons.Filled.AutoFixHigh,
+                        title = "No agent presets",
+                        subtitle = "Agent presets reported by this host will appear here.",
+                        actionLabel = "Refresh",
+                        onAction = { reload += 1 },
+                    )
+                } else if (filteredPresets.isEmpty()) {
+                    SettingsEmptyState(
+                        icon = Icons.Filled.Search,
+                        title = "No matching presets",
+                        subtitle = "Try another search term or clear your filter.",
+                        actionLabel = "Clear search",
+                        onAction = { query = "" },
                     )
                 } else {
                     LazyColumn(Modifier.fillMaxSize()) {
-                        items(presets, key = { it.id }) { preset ->
+                        items(filteredPresets, key = { it.id }) { preset ->
                             Row(
                                 Modifier.fillMaxWidth().clickable { openPreset(preset) }.padding(horizontal = 16.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -202,7 +273,7 @@ internal fun SettingsAgentPresetsPage(client: DshClient, onBack: () -> Unit) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp),
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -228,20 +299,18 @@ internal fun SettingsAgentPresetsPage(client: DshClient, onBack: () -> Unit) {
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = DshPalette.Divider)
                     when {
-                        docLoading -> Column(
-                            Modifier.weight(1f).fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                        docLoading -> Box(
+                            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
                         ) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
-                        docError != null -> Column(
-                            Modifier.weight(1f).fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(docError ?: "Could not read preset document", color = DshPalette.Danger, style = DshType.BodySmall)
-                        }
+                        docError != null -> Text(
+                            docError ?: "Could not read preset document",
+                            Modifier.padding(vertical = 8.dp),
+                            color = DshPalette.Danger,
+                            style = DshType.BodySmall,
+                        )
                         else -> Column(
-                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
                         ) {
                             val content = document?.content.orEmpty()
                             if (content.isBlank()) {

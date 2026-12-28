@@ -1,6 +1,7 @@
 package com.zeren.aera
 
 import com.zeren.aera.data.SettingsNamespace
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +26,7 @@ internal data class FriendlySettingField(
     val min: Double? = null,
     val max: Double? = null,
     val step: Double? = null,
+    val complexKind: String? = null,
 )
 
 private val NAMESPACE_TITLES = mapOf(
@@ -176,16 +178,71 @@ internal fun friendlySettingsFields(settings: SettingsNamespace): List<FriendlyS
             min = numberOrNull(meta?.get("min")),
             max = numberOrNull(meta?.get("max")),
             step = numberOrNull(meta?.get("step")),
+            complexKind = if (kind == FriendlyFieldKind.COMPLEX) type else null,
         )
     }
+}
+
+internal val ADVANCED_SETTINGS_CATEGORIES = listOf(
+    "Models & AI",
+    "Agent & Tools",
+    "Interface & Theme",
+    "Connection & System",
+    "Other",
+)
+
+internal fun advancedSettingsCategory(ns: String): String = when {
+    ns.startsWith("llm-") ||
+        ns == "agent-default-model" ||
+        ns == "ui-settings-models" ||
+        ns == "session-log-deepseek" -> "Models & AI"
+    ns.startsWith("agent-") ||
+        ns.startsWith("mcp") ||
+        ns.startsWith("web") ||
+        ns.startsWith("pwsh") ||
+        ns.startsWith("tool") ||
+        ns.startsWith("computer") ||
+        ns.startsWith("cua") ||
+        ns.startsWith("action-cards") ||
+        ns.startsWith("job") -> "Agent & Tools"
+    ns.startsWith("ui-") || ns == "locale" -> "Interface & Theme"
+    ns.startsWith("connection") ||
+        ns.startsWith("app-cast") ||
+        ns.startsWith("remote") ||
+        ns.startsWith("auth") ||
+        ns.startsWith("security") ||
+        ns.startsWith("update") -> "Connection & System"
+    else -> "Other"
+}
+
+internal fun isStructuredNamespace(ns: SettingsNamespace): Boolean {
+    if (friendlySettingsFields(ns).any { it.kind == FriendlyFieldKind.COMPLEX }) return true
+    val obj = runCatching { Json.parseToJsonElement(ns.value) as? JsonObject }.getOrNull() ?: return false
+    return obj.values.any { it is JsonObject || it is JsonArray }
+}
+
+internal fun namespaceHasEditableForm(ns: SettingsNamespace): Boolean {
+    if (friendlySettingsFields(ns).isNotEmpty()) return true
+    val obj = runCatching { Json.parseToJsonElement(ns.value) as? JsonObject }.getOrNull() ?: return false
+    return obj.isNotEmpty()
 }
 
 internal fun settingsSearchText(ns: SettingsNamespace): String =
     "${friendlyNamespaceTitle(ns.ns)} ${ns.ns} ${friendlySettingsFields(ns).joinToString(" ") { "${it.title} ${it.summary}" }}"
 
+internal fun settingsFieldTitleSearchText(ns: SettingsNamespace): String =
+    "${friendlyNamespaceTitle(ns.ns)} ${ns.ns} ${friendlySettingsFields(ns).joinToString(" ") { it.title }}"
+
 internal fun settingsNamespacePreview(settings: SettingsNamespace): String {
     val fields = friendlySettingsFields(settings)
-    if (fields.isEmpty()) return "Host settings namespace"
+    if (fields.isEmpty()) {
+        val keys = runCatching { (Json.parseToJsonElement(settings.value) as? JsonObject)?.keys?.toList() }
+            .getOrNull()
+            .orEmpty()
+        if (keys.isEmpty()) return "Host settings namespace"
+        val names = keys.take(4).joinToString(", ") { humanizeSettingName(it) }
+        return if (keys.size > 4) "$names, …" else names
+    }
     val names = fields.take(4).joinToString(", ") { it.title }
     return if (fields.size > 4) "$names, …" else names
 }

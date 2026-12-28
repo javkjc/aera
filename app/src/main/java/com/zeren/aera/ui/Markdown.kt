@@ -1,10 +1,16 @@
 package com.zeren.aera.ui
 
-import com.zeren.aera.ui.DshPalette
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import com.zeren.aera.data.validateTransferUrl
+import com.zeren.aera.decodeOrientedBitmap
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -16,17 +22,23 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,7 +53,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -54,12 +71,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -77,12 +101,14 @@ sealed interface MdBlock {
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
     data object HorizontalRule : MdBlock
     data class Code(val text: String, val language: String? = null) : MdBlock
+    data class Image(val alt: String, val url: String) : MdBlock
 }
 
 private val HEADING = Regex("^(#{1,6})\\s+(.*)$")
 private val BULLET = Regex("^(\\s*)[-*+]\\s+(.*)$")
 private val ORDERED = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
 private val HORIZONTAL_RULE = Regex("^\\s*(?:-{3,}|\\*{3,}|_{3,})\\s*$")
+private val STANDALONE_IMAGE = Regex("^\\s*!\\[([^\\]]*)]\\(([^)]+)\\)\\s*$")
 private val TABLE_DELIMITER_CELL = Regex("^:?-{3,}:?$")
 
 private fun indentDepth(whitespace: String): Int =
@@ -139,6 +165,17 @@ fun parseMarkdown(source: String): List<MdBlock> {
             HORIZONTAL_RULE.matches(line) -> {
                 flush()
                 blocks.add(MdBlock.HorizontalRule)
+                i++
+            }
+            STANDALONE_IMAGE.matches(line) -> {
+                flush()
+                val m = STANDALONE_IMAGE.matchEntire(line)!!
+                blocks.add(
+                    MdBlock.Image(
+                        alt = m.groupValues[1].trim().ifBlank { "image" },
+                        url = m.groupValues[2].trim(),
+                    ),
+                )
                 i++
             }
             line.contains('|') && i + 1 < lines.size && isTableDelimiter(lines[i + 1]) -> {
@@ -625,9 +662,329 @@ fun MarkdownText(
                     is MdBlock.Table -> MarkdownTable(block, linkColor, color)
                     MdBlock.HorizontalRule -> HorizontalDivider(color = DshPalette.Divider)
                     is MdBlock.Code -> CodeBlock(block)
+                    is MdBlock.Image -> MarkdownImageCard(block, linkColor)
                 }
             }
             for (url in apkUrls) ApkArtifactCard(url, artifactHosts)
+        }
+    }
+}
+
+internal const val MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024
+private const val MARKDOWN_IMAGE_CACHE_BYTES = 8 * 1024 * 1024
+
+private val markdownImageCache = object : LruCache<String, Bitmap>(MARKDOWN_IMAGE_CACHE_BYTES) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+}
+
+private val markdownImageHttp by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+}
+
+private fun markdownImageCacheKey(url: String): String {
+    if (url.length <= 256) return url
+    val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+    return "sha256:" + digest.joinToString("") { "%02x".format(it) }
+}
+
+internal fun isRenderableMarkdownImageUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.startsWith("data:image/", ignoreCase = true)) {
+        val marker = trimmed.indexOf(";base64,", ignoreCase = true)
+        return marker > "data:image/".length
+    }
+    return validateTransferUrl(trimmed) == null
+}
+
+internal fun decodeDataImageBase64(
+    dataUrl: String,
+    maxBytes: Int = MAX_INLINE_IMAGE_BYTES,
+): ByteArray? {
+    if (maxBytes <= 0) return null
+    val trimmed = dataUrl.trim()
+    if (!trimmed.startsWith("data:image/", ignoreCase = true)) return null
+    val marker = trimmed.indexOf(";base64,", ignoreCase = true)
+    if (marker <= "data:image/".length) return null
+    val payload = trimmed.substring(marker + ";base64,".length)
+        .replace("\r", "")
+        .replace("\n", "")
+        .trim()
+    if (payload.isEmpty()) return null
+    val maxEncodedChars = ((maxBytes.toLong() + 2L) / 3L) * 4L
+    if (payload.length.toLong() > maxEncodedChars) return null
+    val decoded = runCatching { Base64.getDecoder().decode(payload) }.getOrNull() ?: return null
+    if (decoded.isEmpty() || decoded.size > maxBytes) return null
+    return decoded
+}
+
+private fun fetchMarkdownImageBytes(url: String): ByteArray? {
+    val trimmed = url.trim()
+    if (validateTransferUrl(trimmed) != null) return null
+    return try {
+        val request = Request.Builder().url(trimmed).get().build()
+        markdownImageHttp.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            if (validateTransferUrl(response.request.url.toString()) != null) return null
+            val body = response.body ?: return null
+            val declaredLength = body.contentLength()
+            if (declaredLength > MAX_INLINE_IMAGE_BYTES) return null
+            val contentType = response.header("Content-Type")?.lowercase(Locale.ROOT)
+            if (contentType != null && contentType.startsWith("text/")) return null
+            val stream = body.byteStream()
+            val buffer = ByteArray(16 * 1024)
+            val out = ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_INLINE_IMAGE_BYTES) return null
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        }
+    } catch (t: Throwable) {
+        if (t is CancellationException) throw t
+        null
+    }
+}
+
+private fun decodeMarkdownBitmap(bytes: ByteArray): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+    var sample = 1
+    while (longest / sample > 2560) sample *= 2
+    val options = if (sample > 1) BitmapFactory.Options().apply { inSampleSize = sample } else null
+    decodeOrientedBitmap(bytes, options)
+}.getOrNull()
+
+@Composable
+private fun MarkdownImageCard(block: MdBlock.Image, linkColor: Color) {
+    val uriHandler = LocalUriHandler.current
+    val renderable = remember(block.url) { isRenderableMarkdownImageUrl(block.url) }
+    val cacheKey = remember(block.url) { markdownImageCacheKey(block.url) }
+    var bitmap by remember(cacheKey) { mutableStateOf(if (renderable) markdownImageCache.get(cacheKey) else null) }
+    var failed by remember(cacheKey) { mutableStateOf(!renderable) }
+    var showViewer by remember(cacheKey) { mutableStateOf(false) }
+
+    LaunchedEffect(cacheKey, renderable) {
+        if (!renderable) {
+            failed = true
+            return@LaunchedEffect
+        }
+        if (bitmap != null) return@LaunchedEffect
+        failed = false
+        val decoded = withContext(Dispatchers.IO) {
+            val bytes = if (block.url.trim().startsWith("data:image/", ignoreCase = true)) {
+                decodeDataImageBase64(block.url)
+            } else {
+                fetchMarkdownImageBytes(block.url)
+            }
+            bytes?.let(::decodeMarkdownBitmap)
+        }
+        if (decoded != null) {
+            markdownImageCache.put(cacheKey, decoded)
+            bitmap = decoded
+        } else {
+            failed = true
+        }
+    }
+
+    val loaded = bitmap
+    when {
+        loaded != null -> {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = DshPalette.SurfaceRaised,
+                border = BorderStroke(1.dp, DshPalette.Outline.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showViewer = true },
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Image(
+                        bitmap = loaded.asImageBitmap(),
+                        contentDescription = block.alt,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .background(DshPalette.SurfaceSunken),
+                    )
+                    if (block.alt.isNotBlank() && block.alt != "image") {
+                        Text(
+                            text = block.alt,
+                            style = DshType.Caption,
+                            color = DshPalette.TextMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+            if (showViewer) {
+                MarkdownImageViewerDialog(
+                    bitmap = loaded,
+                    alt = block.alt,
+                    onDismiss = { showViewer = false },
+                )
+            }
+        }
+        failed -> {
+            val externalClickable = remember(block.url) { isSafeExternalHttpUrl(block.url) }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = DshPalette.SurfaceVariant,
+                border = BorderStroke(1.dp, DshPalette.Outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .then(
+                        if (externalClickable) {
+                            Modifier.clickable {
+                                runCatching { uriHandler.openUri(block.url.trim()) }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Image,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (externalClickable) linkColor else DshPalette.TextMuted,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Image · ${block.alt}",
+                        style = DshType.BodySmall.copy(
+                            color = if (externalClickable) linkColor else DshPalette.TextSecondary,
+                            fontWeight = FontWeight.Medium,
+                            textDecoration = if (externalClickable) TextDecoration.Underline else TextDecoration.None,
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        else -> {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = DshPalette.SurfaceVariant,
+                border = BorderStroke(1.dp, DshPalette.Outline.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = block.alt,
+                        style = DshType.BodySmall,
+                        color = DshPalette.TextMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownImageViewerDialog(
+    bitmap: Bitmap,
+    alt: String,
+    onDismiss: () -> Unit,
+) {
+    var scale by remember(bitmap) { mutableStateOf(1f) }
+    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true),
+    ) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0B0F15)).systemBarsPadding()) {
+            Box(Modifier.fillMaxSize().padding(top = 52.dp), contentAlignment = Alignment.Center) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = alt,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        }
+                        .pointerInput(bitmap) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val next = (scale * zoom).coerceIn(1f, 5f)
+                                scale = next
+                                offset = if (next <= 1f) Offset.Zero
+                                else Offset(offset.x + pan.x, offset.y + pan.y)
+                            }
+                        },
+                )
+            }
+            Row(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close image viewer", tint = Color(0xFFF3F6FA))
+                }
+                Text(
+                    alt,
+                    Modifier.weight(1f),
+                    color = Color(0xFFF3F6FA),
+                    style = DshType.BodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                TextButton(onClick = {
+                    if (scale > 1f) {
+                        scale = 1f
+                        offset = Offset.Zero
+                    } else {
+                        scale = 2f
+                    }
+                }) {
+                    Text(if (scale > 1f) "Reset zoom" else "Zoom 2×", color = DshPalette.Amber)
+                }
+                if (scale <= 1f) {
+                    Text("Pinch to zoom", style = DshType.Caption, color = Color(0xFF8393AA))
+                }
+                Text(
+                    "${bitmap.width}×${bitmap.height}",
+                    Modifier.padding(top = 2.dp),
+                    style = DshType.Caption,
+                    color = Color(0xFF8393AA),
+                )
+            }
         }
     }
 }
@@ -649,6 +1006,11 @@ private fun fetchContentLength(url: String): Long? = try {
 }
 
 private val artifactSizeCache = mutableMapOf<String, Long?>()
+
+internal fun isSafeExternalHttpUrl(url: String): Boolean {
+    val parsed = url.trim().toHttpUrlOrNull() ?: return false
+    return (parsed.scheme == "http" || parsed.scheme == "https") && parsed.host.isNotBlank()
+}
 
 internal fun artifactProbeAllowed(url: String, allowedHosts: Set<String>): Boolean {
     val parsed = url.toHttpUrlOrNull() ?: return false
@@ -697,7 +1059,9 @@ private fun ApkArtifactCard(url: String, allowedHosts: Set<String>) {
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { uriHandler.openUri(url) },
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
+            if (isSafeExternalHttpUrl(url)) runCatching { uriHandler.openUri(url) }
+        },
     ) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

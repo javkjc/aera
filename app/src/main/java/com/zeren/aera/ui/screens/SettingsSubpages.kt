@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -544,6 +545,96 @@ internal fun SettingsUpdatesPage(
     }
 }
 
+private enum class AdvancedSettingsFilter { ALL, MODIFIED, STRUCTURED }
+
+@Composable
+private fun AdvancedBadge(
+    label: String,
+    textColor: Color,
+    containerColor: Color,
+) {
+    Surface(
+        shape = RoundedCornerShape(50.dp),
+        color = containerColor,
+    ) {
+        Text(
+            label,
+            Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            style = DshType.Caption.copy(color = textColor, fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun AdvancedNamespaceRow(
+    ns: SettingsNamespace,
+    isStructured: Boolean,
+    hasForm: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    friendlyNamespaceTitle(ns.ns),
+                    Modifier.weight(1f, fill = false),
+                    style = DshType.BodySmall.copy(color = DshPalette.Text, fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (ns.revision > 0) {
+                    AdvancedBadge(
+                        label = "Modified",
+                        textColor = DshPalette.Amber,
+                        containerColor = DshPalette.Amber.copy(alpha = 0.14f),
+                    )
+                }
+                when {
+                    isStructured -> AdvancedBadge(
+                        label = "Nested",
+                        textColor = DshPalette.Tertiary,
+                        containerColor = DshPalette.Tertiary.copy(alpha = 0.14f),
+                    )
+                    hasForm -> AdvancedBadge(
+                        label = "Form",
+                        textColor = DshPalette.TextSecondary,
+                        containerColor = DshPalette.SurfaceHigh,
+                    )
+                }
+            }
+            Text(
+                settingsNamespacePreview(ns),
+                Modifier.padding(top = 2.dp),
+                style = DshType.Meta.copy(color = DshPalette.TextMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                ns.ns,
+                Modifier.padding(top = 2.dp),
+                style = DshType.Caption.copy(color = DshPalette.TextMuted.copy(alpha = 0.75f)),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = DshPalette.TextMuted,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
 @Composable
 internal fun SettingsAdvancedPage(
     namespaces: List<SettingsNamespace>,
@@ -554,17 +645,33 @@ internal fun SettingsAdvancedPage(
     onBack: () -> Unit,
 ) {
     var advancedQuery by remember { mutableStateOf("") }
-    var modifiedOnly by remember { mutableStateOf(false) }
-    val searchIndex = remember(namespaces) { namespaces.associate { it.ns to settingsSearchText(it).lowercase() } }
+    var selectedFilter by remember { mutableStateOf(AdvancedSettingsFilter.ALL) }
+    val modifiedCount = remember(namespaces) { namespaces.count { it.revision > 0 } }
+    val structuredSet = remember(namespaces) {
+        namespaces.filter(::isStructuredNamespace).mapTo(hashSetOf()) { it.ns }
+    }
+    val formSet = remember(namespaces) {
+        namespaces.filter(::namespaceHasEditableForm).mapTo(hashSetOf()) { it.ns }
+    }
+    val searchIndex = remember(namespaces) {
+        namespaces.associate { it.ns to settingsFieldTitleSearchText(it).lowercase() }
+    }
     val terms = advancedQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val shown = namespaces.filter { ns ->
-        (!modifiedOnly || ns.revision > 0) &&
+        val matchesFilter = when (selectedFilter) {
+            AdvancedSettingsFilter.ALL -> true
+            AdvancedSettingsFilter.MODIFIED -> ns.revision > 0
+            AdvancedSettingsFilter.STRUCTURED -> ns.ns in structuredSet
+        }
+        matchesFilter &&
             terms.all { term -> ns.ns.lowercase().contains(term) || searchIndex[ns.ns].orEmpty().contains(term) }
     }
+    val grouped = remember(shown) { shown.groupBy { advancedSettingsCategory(it.ns) } }
+
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         SettingsSubpageHeader(
             "Advanced",
-            if (loading) "Loading settings…" else "${namespaces.size} settings groups · friendly forms",
+            if (loading) "Loading settings…" else "${namespaces.size} settings groups · interactive forms",
             onBack = onBack,
         )
         when {
@@ -579,18 +686,18 @@ internal fun SettingsAdvancedPage(
             )
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 item(key = "advanced-tools") {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                         OutlinedTextField(
                             value = advancedQuery,
                             onValueChange = { advancedQuery = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                             singleLine = true,
                             textStyle = DshType.BodySmall.copy(color = DshPalette.Text),
                             placeholder = {
-                                Text("Search settings", style = DshType.BodySmall.copy(color = DshPalette.TextMuted))
+                                Text("Search settings…", style = DshType.BodySmall.copy(color = DshPalette.TextMuted))
                             },
                             leadingIcon = {
                                 Icon(
@@ -618,10 +725,35 @@ internal fun SettingsAdvancedPage(
                             Modifier.fillMaxWidth().padding(top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            InfoTab("Modified", selected = modifiedOnly) { modifiedOnly = !modifiedOnly }
-                            Spacer(Modifier.weight(1f))
+                            Row(
+                                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                InfoTab("All", selected = selectedFilter == AdvancedSettingsFilter.ALL) {
+                                    selectedFilter = AdvancedSettingsFilter.ALL
+                                }
+                                InfoTab(
+                                    "Modified ($modifiedCount)",
+                                    selected = selectedFilter == AdvancedSettingsFilter.MODIFIED,
+                                ) {
+                                    selectedFilter = if (selectedFilter == AdvancedSettingsFilter.MODIFIED) {
+                                        AdvancedSettingsFilter.ALL
+                                    } else {
+                                        AdvancedSettingsFilter.MODIFIED
+                                    }
+                                }
+                                InfoTab("Structured", selected = selectedFilter == AdvancedSettingsFilter.STRUCTURED) {
+                                    selectedFilter = if (selectedFilter == AdvancedSettingsFilter.STRUCTURED) {
+                                        AdvancedSettingsFilter.ALL
+                                    } else {
+                                        AdvancedSettingsFilter.STRUCTURED
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                "${shown.size} of ${namespaces.size} groups",
+                                "${shown.size} of ${namespaces.size}",
                                 style = DshType.Caption.copy(color = DshPalette.TextMuted),
                             )
                         }
@@ -651,49 +783,111 @@ internal fun SettingsAdvancedPage(
                 }
                 if (shown.isEmpty()) {
                     item(key = "advanced-empty") {
-                        Text(
-                            "No settings match this view.",
-                            Modifier.padding(horizontal = 4.dp, vertical = 22.dp),
-                            style = DshType.BodySmall.copy(color = DshPalette.TextMuted),
-                        )
-                    }
-                }
-                items(shown, key = { it.ns }) { ns ->
-                    Column(
-                        Modifier.fillMaxWidth().clickable {
-                            onSelectNamespace(ns)
-                        }.padding(vertical = 10.dp),
-                    ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = DshPalette.SurfaceRaised,
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = DshPalette.Amber.copy(alpha = 0.12f),
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Filled.Search,
+                                            contentDescription = null,
+                                            tint = DshPalette.Amber,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
                                 Text(
-                                    friendlyNamespaceTitle(ns.ns),
-                                    style = DshType.BodySmall.copy(color = DshPalette.Text, fontWeight = FontWeight.Medium),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    "No matching settings",
+                                    style = DshType.TitleSmall.copy(color = DshPalette.Text),
+                                    textAlign = TextAlign.Center,
                                 )
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    settingsNamespacePreview(ns),
-                                    Modifier.padding(top = 2.dp),
-                                    style = DshType.Meta.copy(color = DshPalette.TextMuted),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    if (advancedQuery.isNotBlank()) {
+                                        "No settings match \"${advancedQuery.trim()}\"."
+                                    } else {
+                                        "No settings match the selected filter."
+                                    },
+                                    style = DshType.BodySmall.copy(color = DshPalette.TextMuted),
+                                    textAlign = TextAlign.Center,
                                 )
-                            }
-                            if (ns.revision > 0) {
-                                Text(
-                                    "Modified",
-                                    Modifier.padding(start = 8.dp),
-                                    style = DshType.Caption.copy(color = DshPalette.Amber, fontWeight = FontWeight.SemiBold),
-                                )
+                                if (advancedQuery.isNotBlank() || selectedFilter != AdvancedSettingsFilter.ALL) {
+                                    Spacer(Modifier.height(6.dp))
+                                    TextButton(
+                                        onClick = {
+                                            advancedQuery = ""
+                                            selectedFilter = AdvancedSettingsFilter.ALL
+                                        },
+                                    ) {
+                                        Text("Reset filters", color = DshPalette.Amber)
+                                    }
+                                }
                             }
                         }
-                        Text(
-                            ns.ns,
-                            Modifier.padding(top = 2.dp),
-                            style = DshType.Caption.copy(color = DshPalette.TextMuted.copy(alpha = 0.75f)),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
                     }
-                    HorizontalDivider(Modifier.padding(horizontal = 2.dp), color = DshPalette.Divider)
+                } else {
+                    ADVANCED_SETTINGS_CATEGORIES.forEach { category ->
+                        val categoryItems = grouped[category].orEmpty()
+                        if (categoryItems.isNotEmpty()) {
+                            item(key = "cat-$category") {
+                                Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            category,
+                                            style = DshType.TitleSmall.copy(
+                                                color = DshPalette.Amber,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        )
+                                        Text(
+                                            "${categoryItems.size}",
+                                            style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = DshPalette.SurfaceRaised,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column {
+                                            categoryItems.forEachIndexed { index, ns ->
+                                                AdvancedNamespaceRow(
+                                                    ns = ns,
+                                                    isStructured = ns.ns in structuredSet,
+                                                    hasForm = ns.ns in formSet,
+                                                    onClick = { onSelectNamespace(ns) },
+                                                )
+                                                if (index != categoryItems.lastIndex) {
+                                                    HorizontalDivider(
+                                                        Modifier.padding(horizontal = 14.dp),
+                                                        color = DshPalette.Divider,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item(key = "advanced-bottom-spacer") {
+                    Spacer(Modifier.height(18.dp))
                 }
             }
         }

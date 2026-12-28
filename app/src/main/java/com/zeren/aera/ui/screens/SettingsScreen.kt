@@ -153,6 +153,12 @@ internal fun SettingsScreen(
         }
     }
 
+    fun openNamespaceEditor(nsName: String) {
+        editError = null
+        selected = namespaces.firstOrNull { it.ns == nsName }
+            ?: SettingsNamespace(ns = nsName, value = "{}", revision = 0, applies = null)
+    }
+
     fun setTranscriptView(mode: String) {
         if (transcriptBusy || transcriptView == mode) return
         val ns = namespaces.firstOrNull { it.ns == "ui-chat" }
@@ -430,6 +436,8 @@ internal fun SettingsScreen(
             namespaces = namespaces,
             onBack = { page = SettingsPage.ROOT },
             onReloadSettings = { loadSettings() },
+            appPrefs = prefs,
+            onOpenNamespace = ::openNamespaceEditor,
         )
         SettingsPage.VOICE -> SettingsVoicePage(
             voiceLocale = voiceLocale,
@@ -473,8 +481,18 @@ internal fun SettingsScreen(
         SettingsPage.REMOTE_CONNECTION -> SettingsRemoteConnectionPage(client = client, onBack = { page = SettingsPage.ROOT })
         SettingsPage.AGENT_PRESETS -> SettingsAgentPresetsPage(client = client, onBack = { page = SettingsPage.ROOT })
         SettingsPage.SKILLS -> SettingsSkillsPage(client = client, onBack = { page = SettingsPage.ROOT })
-        SettingsPage.MCP_SERVERS -> SettingsMcpServersPage(client = client, mux = mux, onBack = { page = SettingsPage.ROOT })
-        SettingsPage.CONNECTORS -> SettingsConnectorsPage(client = client, mux = mux, onBack = { page = SettingsPage.ROOT })
+        SettingsPage.MCP_SERVERS -> SettingsMcpServersPage(
+            client = client,
+            mux = mux,
+            onOpenNamespace = ::openNamespaceEditor,
+            onBack = { page = SettingsPage.ROOT },
+        )
+        SettingsPage.CONNECTORS -> SettingsConnectorsPage(
+            client = client,
+            mux = mux,
+            onOpenNamespace = ::openNamespaceEditor,
+            onBack = { page = SettingsPage.ROOT },
+        )
         SettingsPage.ADVANCED -> SettingsAdvancedPage(
             namespaces = namespaces,
             loading = loading,

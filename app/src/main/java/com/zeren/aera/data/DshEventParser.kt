@@ -114,6 +114,23 @@ internal fun extractContentTexts(content: JsonElement?, allowedTypes: Set<String
     }.joinToString("\n").trim()
 }
 
+private fun parseImageAttachmentPart(part: JsonObject): ChatImage? {
+    if (part["type"]?.jsonPrimitive?.contentOrNull != "image") return null
+    val attachment = (part["attachment"] as? JsonObject) ?: part
+    val inlineData = attachment["data"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    val id = attachment["attachmentId"]?.jsonPrimitive?.contentOrNull
+        ?: inlineData?.let { "inline:${it.hashCode().toUInt().toString(16)}" }
+        ?: return null
+    return ChatImage(
+        attachmentId = id,
+        mediaType = attachment["mediaType"]?.jsonPrimitive?.contentOrNull ?: "image/jpeg",
+        width = attachment["width"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+        height = attachment["height"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+        name = attachment["name"]?.jsonPrimitive?.contentOrNull,
+        refJson = attachment.toString(),
+    )
+}
+
 /** Durable event -> chat lines: user/assistant text, reasoning rows and tool-call rows. */
 fun parseEvent(event: JsonObject): List<ChatLine> {
     val type = event["type"]?.jsonPrimitive?.contentOrNull ?: return emptyList()
@@ -130,17 +147,8 @@ fun parseEvent(event: JsonObject): List<ChatLine> {
             val content = data["content"]?.jsonArray ?: emptyList<JsonElement>()
             val images = content.mapNotNull { partElement ->
                 val part = partElement as? JsonObject ?: return@mapNotNull null
-                if (part["type"]?.jsonPrimitive?.contentOrNull != "image") return@mapNotNull null
-                val attachment = part["attachment"] as? JsonObject ?: return@mapNotNull null
-                val id = attachment["attachmentId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                ChatImage(
-                    attachmentId = id,
-                    mediaType = attachment["mediaType"]?.jsonPrimitive?.contentOrNull ?: "image/jpeg",
-                    width = attachment["width"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
-                    height = attachment["height"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
-                    name = attachment["name"]?.jsonPrimitive?.contentOrNull,
-                    refJson = attachment.toString(),
-                )
+                if (part["attachment"] !is JsonObject) return@mapNotNull null
+                parseImageAttachmentPart(part)
             }
             val files = content.mapNotNull { partElement ->
                 val part = partElement as? JsonObject ?: return@mapNotNull null
@@ -161,6 +169,7 @@ fun parseEvent(event: JsonObject): List<ChatLine> {
         "assistant/message" -> {
             val content = (data["message"] as? JsonObject)?.get("content") as? JsonArray ?: return emptyList()
             val out = mutableListOf<ChatLine>()
+            val assistantImages = mutableListOf<ChatImage>()
             for (partElement in content) {
                 val part = partElement as? JsonObject ?: continue
                 val partType = part["type"]?.jsonPrimitive?.contentOrNull ?: continue
@@ -184,6 +193,17 @@ fun parseEvent(event: JsonObject): List<ChatLine> {
                             ),
                         )
                     }
+                    "image" -> parseImageAttachmentPart(part)?.let(assistantImages::add)
+                }
+            }
+            if (assistantImages.isNotEmpty()) {
+                val assistantIndex = out.indexOfLast { it.role == "assistant" }
+                if (assistantIndex >= 0) {
+                    out[assistantIndex] = out[assistantIndex].copy(
+                        images = out[assistantIndex].images + assistantImages,
+                    )
+                } else {
+                    out.add(ChatLine("assistant", "", seq, timeMs, images = assistantImages))
                 }
             }
             out

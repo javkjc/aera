@@ -2,6 +2,18 @@ package com.zeren.aera.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+data class PersistedModelRestore(
+    val provider: String,
+    val model: String,
+    val effort: String?,
+)
 
 /**
  * Typed repository for local app preferences (`"dsh"`) and per-session composer drafts (`"dsh_drafts"`).
@@ -154,6 +166,84 @@ class AppPreferences(
             prefs.edit().putBoolean(KEY_KEEP_CONNECTED_BG, value).apply()
         }
 
+    var imageModelProvider: String
+        get() = prefs.getString(KEY_IMAGE_MODEL_PROVIDER, "").orEmpty().trim()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) {
+                prefs.edit().remove(KEY_IMAGE_MODEL_PROVIDER).apply()
+            } else {
+                prefs.edit().putString(KEY_IMAGE_MODEL_PROVIDER, trimmed).apply()
+            }
+        }
+
+    var imageModelId: String
+        get() = prefs.getString(KEY_IMAGE_MODEL_ID, "").orEmpty().trim()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) {
+                prefs.edit().remove(KEY_IMAGE_MODEL_ID).apply()
+            } else {
+                prefs.edit().putString(KEY_IMAGE_MODEL_ID, trimmed).apply()
+            }
+        }
+
+    var imageModelName: String
+        get() = prefs.getString(KEY_IMAGE_MODEL_NAME, "").orEmpty().trim()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) {
+                prefs.edit().remove(KEY_IMAGE_MODEL_NAME).apply()
+            } else {
+                prefs.edit().putString(KEY_IMAGE_MODEL_NAME, trimmed).apply()
+            }
+        }
+
+    fun clearImageModel() {
+        prefs.edit()
+            .remove(KEY_IMAGE_MODEL_PROVIDER)
+            .remove(KEY_IMAGE_MODEL_ID)
+            .remove(KEY_IMAGE_MODEL_NAME)
+            .apply()
+    }
+
+    fun hasImageModel(): Boolean = imageModelProvider.isNotBlank() && imageModelId.isNotBlank()
+
+    fun savePendingImageModelRestore(
+        sessionId: String,
+        provider: String,
+        model: String,
+        effort: String?,
+    ) {
+        val id = draftKey(sessionId) ?: return
+        val trimmedProvider = provider.trim()
+        val trimmedModel = model.trim()
+        if (trimmedProvider.isEmpty() || trimmedModel.isEmpty()) return
+        val payload = buildJsonObject {
+            put("provider", trimmedProvider)
+            put("model", trimmedModel)
+            effort?.trim()?.takeIf { it.isNotEmpty() }?.let { put("effort", it) }
+        }.toString()
+        prefs.edit().putString("$KEY_PENDING_IMG_RESTORE_PREFIX$id", payload).apply()
+    }
+
+    fun getPendingImageModelRestore(sessionId: String): PersistedModelRestore? {
+        val id = draftKey(sessionId) ?: return null
+        val raw = prefs.getString("$KEY_PENDING_IMG_RESTORE_PREFIX$id", "").orEmpty().trim()
+        if (raw.isEmpty()) return null
+        val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val provider = obj["provider"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val model = obj["model"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (provider.isEmpty() || model.isEmpty()) return null
+        val effort = obj["effort"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        return PersistedModelRestore(provider = provider, model = model, effort = effort)
+    }
+
+    fun clearPendingImageModelRestore(sessionId: String) {
+        val id = draftKey(sessionId) ?: return
+        prefs.edit().remove("$KEY_PENDING_IMG_RESTORE_PREFIX$id").apply()
+    }
+
     fun getDraft(sessionId: String): String {
         val key = draftKey(sessionId) ?: return ""
         return draftPrefs.getString(key, "").orEmpty()
@@ -196,6 +286,10 @@ class AppPreferences(
         const val KEY_UPDATE_MANIFEST_URL = "update_manifest_url"
         const val KEY_SCREEN_PRIVACY_LOCK = "screen_privacy_lock"
         const val KEY_KEEP_CONNECTED_BG = "keep_connected_bg"
+        const val KEY_IMAGE_MODEL_PROVIDER = "image_model_provider"
+        const val KEY_IMAGE_MODEL_ID = "image_model_id"
+        const val KEY_IMAGE_MODEL_NAME = "image_model_name"
+        private const val KEY_PENDING_IMG_RESTORE_PREFIX = "pending_img_restore_"
 
         val ALL_PREF_KEYS: List<String> = listOf(
             KEY_THEME_MODE,
@@ -212,6 +306,9 @@ class AppPreferences(
             KEY_UPDATE_MANIFEST_URL,
             KEY_SCREEN_PRIVACY_LOCK,
             KEY_KEEP_CONNECTED_BG,
+            KEY_IMAGE_MODEL_PROVIDER,
+            KEY_IMAGE_MODEL_ID,
+            KEY_IMAGE_MODEL_NAME,
         )
 
         const val DEFAULT_THEME_MODE = "system"

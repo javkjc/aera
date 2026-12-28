@@ -109,4 +109,38 @@ class DshEventTest {
         assertEquals("hi\n[exit code: 0]", folded.single().result)
         assertFalse(folded.single().resultIsError)
     }
+
+    @Test
+    fun assistantMessageWithTextAndImageAttachmentParsesBoth() {
+        val event = Json.parseToJsonElement(
+            """{"type":"assistant/message","seq":13,"time":128,"data":{"message":{"content":[
+                {"type":"text","text":"Here is the chart:"},
+                {"type":"image","attachment":{"attachmentId":"sha256:img1","mediaType":"image/png",
+                 "width":320,"height":240,"name":"chart.png"}}]}}}""",
+        ).jsonObject
+        val lines = client.parseEvent(event)
+        assertEquals(1, lines.size)
+        assertEquals("assistant", lines[0].role)
+        assertEquals("Here is the chart:", lines[0].text)
+        assertEquals(1, lines[0].images.size)
+        assertEquals("sha256:img1", lines[0].images[0].attachmentId)
+        assertEquals("image/png", lines[0].images[0].mediaType)
+        assertEquals(320, lines[0].images[0].width)
+        assertEquals(240, lines[0].images[0].height)
+        assertEquals("chart.png", lines[0].images[0].name)
+    }
+
+    @Test
+    fun assistantMessageImageOnlyProducesAssistantLineWithImages() {
+        val event = Json.parseToJsonElement(
+            """{"type":"assistant/message","seq":14,"time":129,"data":{"message":{"content":[
+                {"type":"image","mediaType":"image/jpeg","data":"AQID"}]}}}""",
+        ).jsonObject
+        val lines = client.parseEvent(event)
+        assertEquals(1, lines.size)
+        assertEquals("assistant", lines[0].role)
+        assertEquals("", lines[0].text)
+        assertEquals(1, lines[0].images.size)
+        assertEquals("image/jpeg", lines[0].images[0].mediaType)
+    }
 }

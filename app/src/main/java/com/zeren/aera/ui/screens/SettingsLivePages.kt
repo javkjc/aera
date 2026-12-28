@@ -8,29 +8,39 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,10 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zeren.aera.data.AppPreferences
 import com.zeren.aera.data.DshClient
 import com.zeren.aera.data.ModelChoice
 import com.zeren.aera.data.ModelGroup
 import com.zeren.aera.data.SettingsNamespace
+import com.zeren.aera.data.isConfiguredImageModelStale
 import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
 import java.util.Locale
@@ -84,13 +96,18 @@ internal fun defaultModelLabel(namespaces: List<SettingsNamespace>): String {
 
 internal fun voiceLocaleValue(locale: String): String = locale.ifBlank { "System default" }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsModelsDefaultsPage(
     client: DshClient,
     namespaces: List<SettingsNamespace>,
     onBack: () -> Unit,
     onReloadSettings: () -> Unit,
+    appPrefs: AppPreferences? = null,
+    onOpenNamespace: ((String) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val resolvedPrefs = remember(appPrefs, context) { appPrefs ?: AppPreferences(context) }
     val scope = rememberCoroutineScope()
     var groups by remember { mutableStateOf<List<ModelGroup>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -99,6 +116,10 @@ internal fun SettingsModelsDefaultsPage(
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var imageModelProvider by remember(resolvedPrefs) { mutableStateOf(resolvedPrefs.imageModelProvider) }
+    var imageModelId by remember(resolvedPrefs) { mutableStateOf(resolvedPrefs.imageModelId) }
+    var imageModelName by remember(resolvedPrefs) { mutableStateOf(resolvedPrefs.imageModelName) }
+    var showImageModelPicker by remember { mutableStateOf(false) }
     val defaultNs = namespaces.firstOrNull { it.ns == "agent-default-model" }
     val default = remember(defaultNs?.value) { parseDefaultModel(defaultNs?.value) }
     val activeChoice = remember(groups, default) {
@@ -246,6 +267,145 @@ internal fun SettingsModelsDefaultsPage(
                         }
                     }
                 }
+                item(key = "models-image-model") {
+                    val hasImageModel = imageModelProvider.isNotBlank() && imageModelId.isNotBlank()
+                    val imageModelStale = isConfiguredImageModelStale(
+                        groups = groups,
+                        catalogLoaded = !loading && error == null,
+                        provider = imageModelProvider,
+                        modelId = imageModelId,
+                    )
+                    val imageModelLabel = if (hasImageModel) {
+                        imageModelName.ifBlank { imageModelId }
+                    } else {
+                        "None (off)"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = DshPalette.SurfaceRaised,
+                        border = BorderStroke(
+                            1.dp,
+                            if (imageModelStale) DshPalette.Warning.copy(alpha = 0.65f) else DshPalette.Outline.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showImageModelPicker = true },
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    "IMAGE GENERATION MODEL",
+                                    style = DshType.SectionTitle.copy(color = DshPalette.Amber),
+                                )
+                                Text(
+                                    imageModelLabel,
+                                    Modifier.padding(top = 4.dp),
+                                    style = DshType.TitleSmall.copy(color = DshPalette.Text),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (imageModelStale) {
+                                    Row(
+                                        Modifier.padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            "Not available on this host",
+                                            style = DshType.Caption.copy(
+                                                color = DshPalette.Warning,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                resolvedPrefs.clearImageModel()
+                                                imageModelProvider = ""
+                                                imageModelId = ""
+                                                imageModelName = ""
+                                            },
+                                        ) {
+                                            Text("Clear", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    "Used automatically for image-generation requests, then restores your chat model.",
+                                    Modifier.padding(top = 2.dp),
+                                    style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                                )
+                            }
+                            OutlinedButton(onClick = { showImageModelPicker = true }) {
+                                Text(if (hasImageModel) "Change" else "Choose", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+                if (onOpenNamespace != null) {
+                    item(key = "models-providers") {
+                        val providerNamespaces = remember(namespaces) {
+                            val llm = namespaces.map { it.ns }.filter { it.startsWith("llm-") }.sorted()
+                            val ordered = if ("llm-pi-ai" in llm) {
+                                listOf("llm-pi-ai") + llm.filter { it != "llm-pi-ai" }
+                            } else {
+                                llm
+                            }
+                            ordered.ifEmpty { listOf("llm-pi-ai") }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DshPalette.SurfaceRaised,
+                            border = BorderStroke(1.dp, DshPalette.Outline.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                Text(
+                                    "MODEL PROVIDERS & API KEYS",
+                                    style = DshType.SectionTitle.copy(color = DshPalette.Amber),
+                                )
+                                Text(
+                                    "Add custom models, base URLs, and API keys directly in Aera.",
+                                    Modifier.padding(top = 4.dp),
+                                    style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                                )
+                                Row(
+                                    Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    providerNamespaces.forEach { nsName ->
+                                        val isPrimary = nsName == "llm-pi-ai"
+                                        Surface(
+                                            shape = RoundedCornerShape(50.dp),
+                                            color = if (isPrimary) DshPalette.AmberContainer else DshPalette.SurfaceHigh,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isPrimary) DshPalette.Amber.copy(alpha = 0.45f)
+                                                else DshPalette.Outline.copy(alpha = 0.55f),
+                                            ),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50.dp))
+                                                .clickable { onOpenNamespace(nsName) },
+                                        ) {
+                                            Text(
+                                                friendlyNamespaceTitle(nsName),
+                                                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                style = DshType.Meta.copy(
+                                                    color = if (isPrimary) DshPalette.Text else DshPalette.TextSecondary,
+                                                    fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Medium,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 groupedModelChoices(groups).forEach { group ->
                     item(key = "default-provider-${group.name}") {
                         Text(
@@ -272,11 +432,112 @@ internal fun SettingsModelsDefaultsPage(
                                     )
                                 },
                             )
-                            androidx.compose.material3.HorizontalDivider(color = DshPalette.Divider)
+                            HorizontalDivider(color = DshPalette.Divider)
                         }
                     }
                 }
                 item(key = "models-bottom") { Spacer(Modifier.height(18.dp)) }
+            }
+        }
+    }
+    if (showImageModelPicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val hasImageModel = imageModelProvider.isNotBlank() && imageModelId.isNotBlank()
+        val providerGroups = remember(groups) { groupedModelChoices(groups) }
+        ModalBottomSheet(
+            onDismissRequest = { showImageModelPicker = false },
+            sheetState = sheetState,
+            containerColor = DshPalette.Surface,
+            contentColor = DshPalette.Text,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        ) {
+            Column(
+                Modifier.fillMaxWidth().wrapContentHeight()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 18.dp).padding(bottom = 14.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("IMAGE GENERATION MODEL", style = DshType.SectionTitle.copy(color = DshPalette.Amber))
+                        Text(
+                            "Used automatically for image-generation requests, then restores your chat model.",
+                            Modifier.padding(top = 3.dp),
+                            style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                        )
+                    }
+                    IconButton(onClick = { showImageModelPicker = false }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Close image model picker",
+                            modifier = Modifier.size(16.dp),
+                            tint = DshPalette.TextMuted,
+                        )
+                    }
+                }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(top = 8.dp)) {
+                    item(key = "image-model-none") {
+                        val selected = !hasImageModel
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    resolvedPrefs.clearImageModel()
+                                    imageModelProvider = ""
+                                    imageModelId = ""
+                                    imageModelName = ""
+                                    showImageModelPicker = false
+                                }
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "None (off)",
+                                Modifier.weight(1f),
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) DshPalette.Amber else DshPalette.Text,
+                            )
+                            if (selected) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "Selected",
+                                    tint = DshPalette.Amber,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = DshPalette.Divider)
+                    }
+                    providerGroups.forEach { group ->
+                        item(key = "image-provider-${group.name}") {
+                            Text(
+                                group.name,
+                                Modifier.padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 2.dp),
+                                style = DshType.SectionTitle.copy(color = DshPalette.Amber),
+                            )
+                        }
+                        group.models.forEach { choice ->
+                            item(key = "image-model-${choice.provider}/${choice.model}") {
+                                val selected = imageModelProvider.equals(choice.provider, ignoreCase = true) &&
+                                    imageModelId == choice.model
+                                DefaultModelRow(
+                                    choice = choice,
+                                    isCurrent = selected,
+                                    enabled = true,
+                                    onClick = {
+                                        resolvedPrefs.imageModelProvider = choice.provider
+                                        resolvedPrefs.imageModelId = choice.model
+                                        resolvedPrefs.imageModelName = choice.name
+                                        imageModelProvider = choice.provider
+                                        imageModelId = choice.model
+                                        imageModelName = choice.name
+                                        showImageModelPicker = false
+                                    },
+                                )
+                                HorizontalDivider(color = DshPalette.Divider)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

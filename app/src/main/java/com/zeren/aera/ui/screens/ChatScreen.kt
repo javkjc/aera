@@ -87,6 +87,7 @@ import com.zeren.aera.data.OfflineStore
 import com.zeren.aera.data.activeAtTokenEnd
 import com.zeren.aera.data.chatExportJson
 import com.zeren.aera.data.chatExportMarkdown
+import com.zeren.aera.data.isImageGenerationRequest
 import com.zeren.aera.data.parseAttachWaitFrame
 import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
@@ -149,6 +150,11 @@ internal fun ChatScreen(
             onSaveDraft = { sid, text -> appPrefs.setDraft(sid, text) },
             initialOutbox = outboxStore.get(session.id),
             onSaveOutbox = { pending -> outboxStore.put(session.id, pending) },
+            onSavePendingModelRestore = { sid, provider, model, effort ->
+                appPrefs.savePendingImageModelRestore(sid, provider, model, effort)
+            },
+            onLoadPendingModelRestore = { sid -> appPrefs.getPendingImageModelRestore(sid) },
+            onClearPendingModelRestore = { sid -> appPrefs.clearPendingImageModelRestore(sid) },
             onOpenSession = onOpenSession,
             onRenamed = onRenamed,
             onArchived = onArchived,
@@ -528,10 +534,52 @@ internal fun ChatScreen(
             }
     }
 
+    var delegatingImageSend by remember(session.id) { mutableStateOf(false) }
+    fun sendComposerMessage() {
+        if (delegatingImageSend) return
+        val text = controller.input.trim()
+        if (appPrefs.hasImageModel() &&
+            !controller.sending &&
+            !text.startsWith("/") &&
+            isImageGenerationRequest(text)
+        ) {
+            delegatingImageSend = true
+            scope.launch {
+                try {
+                    controller.maybeDelegateToImageModel(
+                        prompt = text,
+                        imageProvider = appPrefs.imageModelProvider,
+                        imageModelId = appPrefs.imageModelId,
+                    )
+                } finally {
+                    delegatingImageSend = false
+                }
+                controller.send()
+            }
+        } else {
+            controller.send()
+        }
+    }
+
+    var wasSendingForModelRestore by remember(session.id) { mutableStateOf(false) }
+    LaunchedEffect(controller.sending) {
+        if (controller.sending) {
+            wasSendingForModelRestore = true
+        } else if (wasSendingForModelRestore) {
+            wasSendingForModelRestore = false
+            controller.restoreModelAfterDelegationIfNeeded()
+        }
+    }
+    DisposableEffect(session.id) {
+        onDispose {
+            wasSendingForModelRestore = false
+        }
+    }
+
     LaunchedEffect(controller.autoSendPending, controller.sending) {
         if (controller.autoSendPending && !controller.sending && controller.input.isNotBlank()) {
             controller.autoSendPending = false
-            controller.send()
+            sendComposerMessage()
         }
     }
 
@@ -556,7 +604,10 @@ internal fun ChatScreen(
     }
 
     LaunchedEffect(session.id) { controller.loadCommands() }
-    LaunchedEffect(session.id) { controller.loadSettingsAndCatalog() }
+    LaunchedEffect(session.id) {
+        controller.loadSettingsAndCatalog()
+        controller.recoverPendingImageModelRestoreIfNeeded()
+    }
     LaunchedEffect(activeMention?.query, activeMention?.quoted, session.id) {
         controller.searchMentions(activeMention?.query)
     }
@@ -967,7 +1018,7 @@ internal fun ChatScreen(
                             }
                         },
                     )
-                    val canSend = controller.canSend
+                    val canSend = controller.canSend && !delegatingImageSend
                     if (controller.sending && !canSend) {
                         DockIconButton(Icons.Filled.Stop, "Stop", { controller.stop() }, filled = true)
                     } else {
@@ -975,7 +1026,7 @@ internal fun ChatScreen(
                         DockIconButton(
                             icon = Icons.AutoMirrored.Filled.Send,
                             description = if (controller.sending) "Queue message" else "Send message",
-                            onClick = { controller.send() },
+                            onClick = { sendComposerMessage() },
                             enabled = canSend,
                             filled = true,
                         )
