@@ -369,7 +369,7 @@ class DshClient(val link: DshLink) {
                         }
                     }
                 }
-                put("clientTimeZone", "Asia/Singapore")
+                put("clientTimeZone", java.util.TimeZone.getDefault().id)
             }
         })
     }
