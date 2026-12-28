@@ -85,6 +85,16 @@ class AppPreferences(
             prefs.edit().putString(KEY_GATEKEEPER_MODE, normalizeGatekeeperMode(value)).apply()
         }
 
+    var computerViewRefreshPreset: String
+        get() = normalizeComputerViewRefreshPreset(
+            prefs.getString(KEY_CV_REFRESH_PRESET, DEFAULT_CV_REFRESH_PRESET),
+        )
+        set(value) {
+            prefs.edit()
+                .putString(KEY_CV_REFRESH_PRESET, normalizeComputerViewRefreshPreset(value))
+                .apply()
+        }
+
     var autoFollowIdleSeconds: Int
         get() = normalizeAutoFollowIdleSeconds(
             prefs.getInt(KEY_AUTO_FOLLOW_IDLE_SECONDS, DEFAULT_AUTO_FOLLOW_IDLE_SECONDS),
@@ -328,6 +338,7 @@ class AppPreferences(
         const val KEY_HOST_PROFILES = "host_profiles"
         const val KEY_UPDATE_MANIFEST_URL = "update_manifest_url"
         const val KEY_SCREEN_PRIVACY_LOCK = "screen_privacy_lock"
+        const val KEY_CV_REFRESH_PRESET = "cv_refresh_preset"
         const val KEY_BARGE_IN_SENSITIVITY = "barge_in_sensitivity"
         const val KEY_KEEP_CONNECTED_BG = "keep_connected_bg"
         const val KEY_IMAGE_MODEL_PROVIDER = "image_model_provider"
@@ -354,6 +365,7 @@ class AppPreferences(
             KEY_HOST_PROFILES,
             KEY_UPDATE_MANIFEST_URL,
             KEY_SCREEN_PRIVACY_LOCK,
+            KEY_CV_REFRESH_PRESET,
             KEY_BARGE_IN_SENSITIVITY,
             KEY_KEEP_CONNECTED_BG,
             KEY_IMAGE_MODEL_PROVIDER,

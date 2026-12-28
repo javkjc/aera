@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -234,6 +235,119 @@ fun DuplexVoiceBar(
                     contentDescription = "End duplex voice",
                     tint = DshPalette.TextMuted,
                     modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Sleek top-center floating capsule (MacBook notch / Dynamic Island style) used in Computer View
+ * so live spoken transcripts and interrupt controls stay visible in both portrait and landscape.
+ */
+@Composable
+fun LiveNotchPill(
+    phase: DuplexPhase,
+    partialTranscript: String,
+    error: String?,
+    onInterrupt: () -> Unit,
+    onTogglePause: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    inStandby: Boolean = false,
+    onWakeStandby: (() -> Unit)? = null,
+) {
+    val haptics = LocalHapticFeedback.current
+    val canInterrupt = phase == DuplexPhase.SPEAKING || phase == DuplexPhase.THINKING
+    val isStandby = phase == DuplexPhase.LISTENING && inStandby
+    val isPaused = phase == DuplexPhase.PAUSED
+    val isInformationalPause = isPaused && !error.isNullOrBlank() &&
+        (error.startsWith("Paused", ignoreCase = true) || error.startsWith("Mic muted", ignoreCase = true))
+    val label = when {
+        !error.isNullOrBlank() -> error
+        partialTranscript.isNotBlank() && phase == DuplexPhase.LISTENING -> "\"$partialTranscript\""
+        canInterrupt && partialTranscript.isBlank() ->
+            if (phase == DuplexPhase.THINKING) "Working · tap" else "Speaking · tap"
+        canInterrupt -> "\"$partialTranscript\""
+        isStandby -> "Ready · speak"
+        phase == DuplexPhase.LISTENING -> "Listening…"
+        phase == DuplexPhase.PAUSED -> "Paused · tap to resume"
+        else -> "Live"
+    }
+    Surface(
+        modifier = modifier
+            .widthIn(min = 160.dp, max = 380.dp)
+            .animateContentSize()
+            .clip(RoundedCornerShape(50))
+            .then(
+                when {
+                    canInterrupt -> Modifier.clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onInterrupt()
+                    }
+                    isStandby && onWakeStandby != null -> Modifier.clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onWakeStandby()
+                    }
+                    isPaused -> Modifier.clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePause()
+                    }
+                    else -> Modifier
+                }
+            ),
+        shape = RoundedCornerShape(50),
+        color = DshPalette.Ink.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, DshPalette.Outline),
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LiveVoiceIndicator(phase = phase, error = error, inStandby = inStandby)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = DshType.Meta.copy(
+                    color = when {
+                        error != null && !isInformationalPause -> DshPalette.Danger
+                        isInformationalPause -> DshPalette.Warning
+                        else -> DshPalette.Text
+                    },
+                    fontWeight = if (partialTranscript.isNotBlank()) FontWeight.Normal else FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(Modifier.width(4.dp))
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onTogglePause()
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = if (phase == DuplexPhase.PAUSED) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                    contentDescription = if (phase == DuplexPhase.PAUSED) "Resume Live voice" else "Pause Live voice",
+                    tint = DshPalette.Text,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClose()
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "End Live voice",
+                    tint = DshPalette.TextMuted,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

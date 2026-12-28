@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -1240,6 +1241,7 @@ internal fun ChatTopBar(
     onShareSessionLog: () -> Unit,
     onViewSessionLog: () -> Unit,
     onOpenWorkspace: () -> Unit,
+    onOpenComputerView: () -> Unit = {},
     onStartLive: () -> Unit = {},
     onToggleDuplexVoice: () -> Unit = {},
     duplexVoiceActive: Boolean = false,
@@ -1303,6 +1305,11 @@ internal fun ChatTopBar(
                     text = { Text("Session info") },
                     leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
                     onClick = onOpenInfo,
+                )
+                DropdownMenuItem(
+                    text = { Text("Computer view") },
+                    leadingIcon = { Icon(Icons.Filled.DesktopWindows, contentDescription = null) },
+                    onClick = onOpenComputerView,
                 )
                 DropdownMenuItem(
                     text = { Text(if (duplexVoiceActive) "Stop duplex voice" else "Duplex voice") },

@@ -73,8 +73,12 @@ import com.zeren.aera.data.BARGE_IN_SENSITIVITY_LOW
 import com.zeren.aera.data.BARGE_IN_SENSITIVITY_MEDIUM
 import com.zeren.aera.data.BARGE_IN_TAP_ONLY
 import com.zeren.aera.data.BARGE_IN_WAKE
+import com.zeren.aera.data.CV_REFRESH_BALANCED
+import com.zeren.aera.data.CV_REFRESH_SAVER
+import com.zeren.aera.data.CV_REFRESH_SMOOTH
 import com.zeren.aera.data.CompositeOnDeviceAi
 import com.zeren.aera.data.DEFAULT_BARGE_IN_SENSITIVITY
+import com.zeren.aera.data.DEFAULT_CV_REFRESH_PRESET
 import com.zeren.aera.data.DEFAULT_GATEKEEPER_MODE
 import com.zeren.aera.data.DEFAULT_VOICE_PITCH
 import com.zeren.aera.data.DEFAULT_VOICE_SPEECH_RATE
@@ -615,6 +619,7 @@ internal fun SettingsVoicePage(
     bargeInSensitivity: String = DEFAULT_BARGE_IN_SENSITIVITY,
     loudspeakerBargeIn: Boolean = AppPreferences.DEFAULT_LOUDSPEAKER_BARGE_IN,
     gatekeeperMode: String = DEFAULT_GATEKEEPER_MODE,
+    computerViewRefreshPreset: String = DEFAULT_CV_REFRESH_PRESET,
     onVoiceLocaleChange: (String) -> Unit,
     onAutoSendChange: (Boolean) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
@@ -623,6 +628,7 @@ internal fun SettingsVoicePage(
     onBargeInSensitivityChange: (String) -> Unit = {},
     onLoudspeakerBargeInChange: (Boolean) -> Unit = {},
     onGatekeeperModeChange: (String) -> Unit = {},
+    onComputerViewRefreshPresetChange: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -750,6 +756,45 @@ internal fun SettingsVoicePage(
                             Switch(checked = loudspeakerBargeIn, onCheckedChange = onLoudspeakerBargeInChange)
                         }
                     }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = DshPalette.SurfaceRaised,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("COMPUTER VIEW REFRESH RATE", style = DshType.SectionTitle.copy(color = DshPalette.Amber))
+                    Text(
+                        "Desktop capture cadence while Live mode, computer-use tools, or Take over are active.",
+                        Modifier.padding(top = 6.dp, bottom = 8.dp),
+                        style = DshType.Meta.copy(color = DshPalette.TextMuted),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            CV_REFRESH_SMOOTH to "Smooth ~6 fps",
+                            CV_REFRESH_BALANCED to "Balanced ~3 fps",
+                            CV_REFRESH_SAVER to "Data saver",
+                        ).forEach { (value, label) ->
+                            FilterChip(
+                                selected = computerViewRefreshPreset == value,
+                                onClick = { onComputerViewRefreshPresetChange(value) },
+                                label = { Text(label, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    Text(
+                        when (computerViewRefreshPreset) {
+                            CV_REFRESH_SMOOTH -> "Lowest latency (~160–180 ms active, 600 ms preview). Uses more bandwidth."
+                            CV_REFRESH_SAVER -> "Lower bandwidth (~500–850 ms active, 1.4 s preview)."
+                            else -> "Recommended balance (~320–360 ms active, 850 ms preview)."
+                        },
+                        Modifier.padding(top = 4.dp),
+                        style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                    )
                 }
             }
             val context = LocalContext.current

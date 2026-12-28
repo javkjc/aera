@@ -129,6 +129,7 @@ internal fun SettingsScreen(
     var bargeInSensitivity by remember { mutableStateOf(prefs.bargeInSensitivity) }
     var loudspeakerBargeIn by remember { mutableStateOf(prefs.loudspeakerBargeIn) }
     var gatekeeperMode by remember { mutableStateOf(prefs.gatekeeperMode) }
+    var computerViewRefreshPreset by remember { mutableStateOf(prefs.computerViewRefreshPreset) }
     var autoFollowSeconds by remember { mutableStateOf(prefs.autoFollowIdleSeconds) }
     var keepScreenOn by remember { mutableStateOf(prefs.keepScreenOn) }
     var completionHaptics by remember { mutableStateOf(prefs.completionHaptics) }
@@ -314,7 +315,7 @@ internal fun SettingsScreen(
                     SettingsCategory(
                         "voice", "Voice", voiceLocaleValue(voiceLocale), Icons.Filled.Mic,
                         SettingsPage.VOICE,
-                        "microphone speech voice locale auto-send gatekeeper gemini nano gemma litertlm on-device model barge in sensitivity speech rate pitch",
+                        "microphone speech voice locale auto-send gatekeeper gemini nano gemma litertlm on-device model barge in sensitivity speech rate pitch computer view refresh rate fps smooth balanced saver",
                         section = "GENERAL",
                     ),
                     // EXTENSIONS & HOST
@@ -455,6 +456,7 @@ internal fun SettingsScreen(
             bargeInSensitivity = bargeInSensitivity,
             loudspeakerBargeIn = loudspeakerBargeIn,
             gatekeeperMode = gatekeeperMode,
+            computerViewRefreshPreset = computerViewRefreshPreset,
             onVoiceLocaleChange = { value ->
                 voiceLocale = value
                 prefs.voiceLocale = value
@@ -486,6 +488,10 @@ internal fun SettingsScreen(
             onGatekeeperModeChange = { value ->
                 gatekeeperMode = value
                 prefs.gatekeeperMode = value
+            },
+            onComputerViewRefreshPresetChange = { value ->
+                computerViewRefreshPreset = value
+                prefs.computerViewRefreshPreset = value
             },
             onBack = { page = SettingsPage.ROOT },
         )

@@ -257,6 +257,90 @@ class DshClient(val link: DshLink) {
         return http.newWebSocket(request, listener)
     }
 
+    /**
+     * Open a long-lived NDJSON desktop capture stream using the active `/connect` peer cookie.
+     * Caller owns closing the response and cancelling the returned [Call] on hide/background.
+     */
+    fun openComputerViewStream(
+        sessionId: String,
+        frameMs: Int = ComputerViewDefaults.PREVIEW_FRAME_MS,
+        maxFrames: Int = ComputerViewDefaults.DEFAULT_MAX_FRAMES,
+    ): okhttp3.Call {
+        val credential = cookie ?: throw DshException("not connected")
+        val url = link.baseUrl.toHttpUrlOrNull()?.newBuilder()
+            ?.addPathSegments("api/live-desktop-view/capture")
+            ?.addQueryParameter("session", sessionId)
+            ?.addQueryParameter("frameMs", frameMs.coerceAtLeast(120).toString())
+            ?.addQueryParameter("maxFrames", maxFrames.coerceIn(1, 36_000).toString())
+            ?.build() ?: throw DshException("Invalid host URL")
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("Cookie", credential)
+            .header("Origin", link.origin)
+            .header("Accept", "application/x-ndjson")
+            .build()
+        val streamClient = http.newBuilder()
+            .readTimeout(12, TimeUnit.SECONDS)
+            .build()
+        return streamClient.newCall(request)
+    }
+
+    /** Query whether Take over is active for [sessionId]. */
+    fun getComputerViewTakeover(sessionId: String): Boolean =
+        computerViewTakeoverRequest(sessionId, method = "GET")
+
+    /** Activate (`POST`) or release (`DELETE`) Take over for [sessionId]. */
+    fun setComputerViewTakeover(sessionId: String, active: Boolean): Boolean =
+        computerViewTakeoverRequest(sessionId, method = if (active) "POST" else "DELETE")
+
+    private fun computerViewTakeoverRequest(sessionId: String, method: String): Boolean {
+        val credential = cookie ?: throw DshException("not connected")
+        val url = link.baseUrl.toHttpUrlOrNull()?.newBuilder()
+            ?.addPathSegments("api/live-desktop-view/takeover")
+            ?.addQueryParameter("session", sessionId)
+            ?.build() ?: throw DshException("Invalid host URL")
+        val body = if (method == "POST") "".toRequestBody("application/json".toMediaType()) else null
+        val request = Request.Builder()
+            .url(url)
+            .method(method, body)
+            .header("Cookie", credential)
+            .header("Origin", link.origin)
+            .build()
+        http.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw DshException("Take over HTTP ${response.code}: ${raw.take(180)}", response.code)
+            }
+            val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            return obj?.get("active")?.jsonPrimitive?.booleanOrNull ?: false
+        }
+    }
+
+    /** Send a single tap/text/key/backspaces command while Take over is active for [sessionId]. */
+    fun sendComputerViewInput(sessionId: String, input: DesktopInput): Boolean {
+        val credential = cookie ?: throw DshException("not connected")
+        val url = link.baseUrl.toHttpUrlOrNull()?.newBuilder()
+            ?.addPathSegments("api/live-desktop-view/input")
+            ?.addQueryParameter("session", sessionId)
+            ?.build() ?: throw DshException("Invalid host URL")
+        val payload = encodeDesktopInput(input).toString()
+        val request = Request.Builder()
+            .url(url)
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .header("Cookie", credential)
+            .header("Origin", link.origin)
+            .build()
+        http.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw DshException("Input HTTP ${response.code}: ${raw.take(180)}", response.code)
+            }
+            val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            return obj?.get("ok")?.jsonPrimitive?.booleanOrNull ?: true
+        }
+    }
+
     /** Durable event -> chat lines: user/assistant text, reasoning rows and tool-call rows. */
     fun parseEvent(event: JsonObject): List<ChatLine> =
         com.zeren.aera.data.parseEvent(event)

@@ -105,12 +105,16 @@ import com.zeren.aera.data.chatExportJson
 import com.zeren.aera.data.chatExportMarkdown
 import com.zeren.aera.data.formatNeedsInputCallout
 import com.zeren.aera.data.formatVoiceTurnPrompt
+import com.zeren.aera.data.isActiveComputerUseTool
 import com.zeren.aera.data.isImageGenerationRequest
 import com.zeren.aera.data.parseAttachWaitFrame
+import com.zeren.aera.data.sanitizeForSpeech
+import com.zeren.aera.data.shouldOpenComputerViewForVoice
 import com.zeren.aera.data.shouldTryGatekeeperModel
 import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
 import com.zeren.aera.ui.DuplexVoiceManager
+import com.zeren.aera.ui.dialogs.ComputerViewDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -229,6 +233,7 @@ internal fun ChatScreen(
     val listState = rememberLazyListState()
     var showWorkspaceBrowser by remember(session.id) { mutableStateOf(false) }
     var showSessionLogViewer by remember(session.id) { mutableStateOf(false) }
+    var showComputerView by remember(session.id) { mutableStateOf(false) }
     var initialScrollDone by remember { mutableStateOf(false) }
     var followTail by remember(session.id) { mutableStateOf(true) }
     var scrollEndTick by remember(session.id) { mutableStateOf(0) }
@@ -287,6 +292,14 @@ internal fun ChatScreen(
     val onDeviceAi = remember(context) { CompositeOnDeviceAi(context) }
     DisposableEffect(onDeviceAi) {
         onDispose { onDeviceAi.close() }
+    }
+    var computerViewActiveApp by remember(session.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(showComputerView) {
+        if (showComputerView) {
+            onDeviceAi.unloadLocalModel()
+        } else {
+            computerViewActiveApp = null
+        }
     }
     var liveModeActive by remember(session.id) { mutableStateOf(false) }
     var heldVoiceTranscript by remember(session.id) { mutableStateOf<String?>(null) }
@@ -353,8 +366,12 @@ internal fun ChatScreen(
                             manager?.resumeListeningAfterFilter()
                         }
                         LocalGatekeeperAction.PAUSE_VOICE -> manager?.pause(reason = "Mic muted · tap")
-                        LocalGatekeeperAction.OPEN_COMPUTER_VIEW,
+                        LocalGatekeeperAction.OPEN_COMPUTER_VIEW -> {
+                            showComputerView = true
+                            manager?.resumeListeningAfterFilter()
+                        }
                         LocalGatekeeperAction.CLOSE_COMPUTER_VIEW -> {
+                            showComputerView = false
                             manager?.resumeListeningAfterFilter()
                         }
                     }
@@ -385,12 +402,18 @@ internal fun ChatScreen(
                     } else {
                         "Cleaned: ${decision.cleanedText}"
                     }
+                    if (liveModeActive && shouldOpenComputerViewForVoice(decision.cleanedText)) {
+                        showComputerView = true
+                    }
                     sendVoiceTextWithTier(decision.cleanedText, decision.reasoningTier)
                 }
                 is GatekeeperDecision.PassThrough -> {
                     heldVoiceTranscript = null
                     localReplyOriginalTranscript = null
                     gatekeeperNotice = "Heard: ${decision.text}"
+                    if (liveModeActive && shouldOpenComputerViewForVoice(decision.text)) {
+                        showComputerView = true
+                    }
                     sendVoiceTextWithTier(decision.text, decision.reasoningTier)
                 }
             }
@@ -418,19 +441,23 @@ internal fun ChatScreen(
                     isVoice = true,
                     connected = latestConnection.phase == MuxPhase.OPEN,
                     turnInProgress = controller.sending,
-                    computerViewOpen = false,
+                    computerViewOpen = showComputerView,
                     hasAttachments = controller.pendingImages.isNotEmpty() || controller.pendingFiles.isNotEmpty(),
                 )
                 val rulesDecision = RulesGatekeeper.evaluateSync(heard, gkContext)
                 if (rulesDecision is GatekeeperDecision.HandleLocal) {
                     applyGatekeeperDecision(rulesDecision)
                 } else if (mode == GATEKEEPER_OFF) {
+                    if (liveModeActive && shouldOpenComputerViewForVoice(heard)) {
+                        showComputerView = true
+                    }
                     sendVoiceTextWithTier(heard, VoiceReasoningTier.DEFAULT)
                 } else {
                     val shouldTryModel = shouldTryGatekeeperModel(mode, rulesDecision, gkContext, heard)
                     if (!shouldTryModel) {
                         applyGatekeeperDecision(rulesDecision)
                     } else {
+                        val activeAppHint = if (showComputerView) computerViewActiveApp else null
                         val launchedJob = scope.launch {
                             val currentJob = coroutineContext[Job]
                             try {
@@ -439,7 +466,7 @@ internal fun ChatScreen(
                                         heard = heard,
                                         context = gkContext,
                                         mode = mode,
-                                        activeAppHint = null,
+                                        activeAppHint = activeAppHint,
                                     )
                                 } catch (e: CancellationException) {
                                     throw e
@@ -474,6 +501,9 @@ internal fun ChatScreen(
         localReplyOriginalTranscript = null
         gatekeeperNotice = null
         duplex.stopLocalSpeech()
+        if (liveModeActive && shouldOpenComputerViewForVoice(original)) {
+            showComputerView = true
+        }
         controller.steerWithVoice(formatVoiceTurnPrompt(original))
     }
     LaunchedEffect(duplex.phase) {
@@ -488,8 +518,8 @@ internal fun ChatScreen(
         }
     }
     val chatView = LocalView.current
-    DisposableEffect(chatView, keepScreenOn, controller.sending, duplex.isActive) {
-        chatView.keepScreenOn = keepScreenOn && (controller.sending || duplex.isActive)
+    DisposableEffect(chatView, keepScreenOn, controller.sending, duplex.isActive, showComputerView) {
+        chatView.keepScreenOn = keepScreenOn && (controller.sending || duplex.isActive || showComputerView)
         onDispose { chatView.keepScreenOn = false }
     }
     controller.onNeedsInput = { reason ->
@@ -548,6 +578,43 @@ internal fun ChatScreen(
     val lastAssistantKey = "$lastAssistantIndex:${lastAssistantText.hashCode()}"
     LaunchedEffect(controller.sending, controller.liveText, lastAssistantText, lastAssistantKey, duplex.phase) {
         duplex.onTurnState(controller.sending, controller.liveText, lastAssistantText, lastAssistantKey)
+    }
+    LaunchedEffect(controller.lines, controller.sending, liveModeActive, duplex.isActive) {
+        if (liveModeActive && duplex.isActive && !showComputerView &&
+            isActiveComputerUseTool(controller.lines, controller.sending)
+        ) {
+            showComputerView = true
+        }
+    }
+    var turnStartAssistantKey by remember(session.id) { mutableStateOf<String?>(null) }
+    var settledComputerViewCaption by remember(session.id) { mutableStateOf<String?>(null) }
+    var prevSendingForCaption by remember(session.id) { mutableStateOf(false) }
+    LaunchedEffect(controller.sending) {
+        if (controller.sending) {
+            if (!prevSendingForCaption) {
+                turnStartAssistantKey = lastAssistantKey
+                settledComputerViewCaption = null
+            }
+            prevSendingForCaption = true
+        } else {
+            val hadActiveTurn = prevSendingForCaption
+            prevSendingForCaption = false
+            if (hadActiveTurn) {
+                val rawFinal = controller.liveText.ifBlank {
+                    if (turnStartAssistantKey != null && lastAssistantKey != turnStartAssistantKey) {
+                        lastAssistantText
+                    } else {
+                        ""
+                    }
+                }
+                val cleanFinal = sanitizeForSpeech(rawFinal).trim().take(220)
+                if (cleanFinal.isNotBlank()) {
+                    settledComputerViewCaption = cleanFinal
+                    delay(6_000L)
+                    settledComputerViewCaption = null
+                }
+            }
+        }
     }
     LaunchedEffect(controller.sending, duplex.isActive) {
         if (!controller.sending || !duplex.isActive) return@LaunchedEffect
@@ -972,30 +1039,35 @@ internal fun ChatScreen(
 
     BackHandler { onBack() }
 
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-        ChatTopBar(
-            title = session.title,
-            sending = controller.sending,
-            elapsed = controller.elapsed,
-            showChatMenu = controller.showChatMenu,
-            onOpenDrawer = onOpenDrawer,
-            onToggleMenu = { controller.showChatMenu = it },
-            onOpenInfo = {
-                controller.showChatMenu = false
-                controller.openSessionInfo()
-            },
-            onShareMarkdown = { shareChatExport() },
-            onShareJson = { shareChatExport(json = true) },
-            onShareSessionLog = { shareSessionLog() },
-            onViewSessionLog = {
-                controller.showChatMenu = false
-                showSessionLogViewer = true
-            },
-            onOpenWorkspace = {
-                controller.showChatMenu = false
-                showWorkspaceBrowser = true
-            },
-            onStartLive = { startLive() },
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+            ChatTopBar(
+                title = session.title,
+                sending = controller.sending,
+                elapsed = controller.elapsed,
+                showChatMenu = controller.showChatMenu,
+                onOpenDrawer = onOpenDrawer,
+                onToggleMenu = { controller.showChatMenu = it },
+                onOpenInfo = {
+                    controller.showChatMenu = false
+                    controller.openSessionInfo()
+                },
+                onShareMarkdown = { shareChatExport() },
+                onShareJson = { shareChatExport(json = true) },
+                onShareSessionLog = { shareSessionLog() },
+                onViewSessionLog = {
+                    controller.showChatMenu = false
+                    showSessionLogViewer = true
+                },
+                onOpenWorkspace = {
+                    controller.showChatMenu = false
+                    showWorkspaceBrowser = true
+                },
+                onOpenComputerView = {
+                    controller.showChatMenu = false
+                    showComputerView = true
+                },
+                onStartLive = { startLive() },
             onToggleDuplexVoice = { toggleDuplexVoice() },
             duplexVoiceActive = duplex.isActive,
             onOpenSearch = {
@@ -1274,6 +1346,9 @@ internal fun ChatScreen(
                 heldVoiceTranscript = null
                 gatekeeperNotice = null
                 localReplyOriginalTranscript = null
+                if (liveModeActive && shouldOpenComputerViewForVoice(held)) {
+                    showComputerView = true
+                }
                 controller.steerWithVoice(formatVoiceTurnPrompt(held))
             },
             onAskDeepSeek = ::escalateLocalReplyToDeepSeek,
@@ -1420,6 +1495,97 @@ internal fun ChatScreen(
                     }
                 }
             }
+        }
+        }
+        if (showComputerView) {
+            val computerViewActivityLabel = computeComputerViewActivityLabel(
+                sending = controller.sending,
+                lines = controller.lines,
+                liveText = controller.liveText,
+            )
+            val computerViewActivityDetail = computeComputerViewActivityDetail(
+                sending = controller.sending,
+                lines = controller.lines,
+                liveText = controller.liveText,
+                liveReasoning = controller.liveReasoning,
+            )
+            val computerViewLiveCaption = computeComputerViewLiveCaption(
+                sending = controller.sending,
+                liveText = controller.liveText,
+                turnStartAssistantKey = turnStartAssistantKey,
+                lastAssistantKey = lastAssistantKey,
+                lastAssistantText = lastAssistantText,
+                settledCaption = settledComputerViewCaption,
+            )
+            val currentChoice = controller.currentModelChoice
+            val availableEfforts = currentChoice?.efforts.orEmpty()
+            ComputerViewDialog(
+                client = client,
+                sessionId = session.id,
+                connected = connection.phase == MuxPhase.OPEN,
+                liveActive = liveModeActive && duplex.isActive,
+                computerUseActive = isActiveComputerUseTool(controller.lines, controller.sending),
+                refreshPreset = appPrefs.computerViewRefreshPreset,
+                reasoningEffort = controller.effectiveEffort,
+                availableReasoningEfforts = availableEfforts,
+                onSelectReasoningEffort = if (currentChoice != null && availableEfforts.isNotEmpty()) {
+                    { effort ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        controller.applyModel(currentChoice, effort)
+                    }
+                } else null,
+                activityLabel = computerViewActivityLabel,
+                activityDetail = computerViewActivityDetail,
+                liveCaption = computerViewLiveCaption,
+                noticeBanner = if (heldVoiceTranscript != null || gatekeeperNotice != null) {
+                    {
+                        GatekeeperNoticeBanner(
+                            heldVoiceTranscript = heldVoiceTranscript,
+                            gatekeeperNotice = gatekeeperNotice,
+                            localReplyOriginalTranscript = localReplyOriginalTranscript,
+                            onSendAnyway = { held ->
+                                heldVoiceTranscript = null
+                                localReplyOriginalTranscript = null
+                                gatekeeperNotice = "Heard: $held"
+                                controller.steerWithVoice(formatVoiceTurnPrompt(held))
+                            },
+                            onAskDeepSeek = ::escalateLocalReplyToDeepSeek,
+                            onDismissHeld = {
+                                heldVoiceTranscript = null
+                                gatekeeperNotice = null
+                                localReplyOriginalTranscript = null
+                            },
+                            onDismissNotice = {
+                                gatekeeperNotice = null
+                                localReplyOriginalTranscript = null
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                } else null,
+                voiceOverlay = if (duplex.isActive || !duplex.statusError.isNullOrBlank()) {
+                    {
+                        ComputerViewVoiceOverlay(
+                            duplex = duplex,
+                            onClose = {
+                                liveModeActive = false
+                                duplex.stop()
+                            },
+                        )
+                    }
+                } else null,
+                onActiveAppChanged = { appName ->
+                    computerViewActiveApp = appName
+                },
+                onStreamError = { err ->
+                    if (duplex.isActive && err.contains("not found", ignoreCase = true)) {
+                        duplex.speakCallout("Computer view isn't connected right now.")
+                    }
+                },
+                onDismiss = {
+                    showComputerView = false
+                },
+            )
         }
     }
     if (controller.showPicker) {

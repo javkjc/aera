@@ -8,15 +8,13 @@ Connects directly to your own DSH Web host over any reachable HTTP/HTTPS address
 
 ## Features
 
-- Live WebSocket streaming (`session/follow`), Markdown, code blocks, image/file attachments, voice input, drafts, edit-to-fork
-- Tool call/diff cards, reasoning steps, token usage, approvals, and user questions
-- Pin, archive/restore, rename, in-chat search, Markdown/JSON export, offline cache, ZIP backup/restore
-- Workspace file browser, search, image/binary preview, and JSONL session log viewer
-- Jobs (`job/list|follow|kill`) and schedules (create, edit, run, delete)
-- DSH settings editor (generated forms + raw JSON), plugins, agent presets, MCP servers, connectors, skills, remote devices
-- Multiple saved DSH hosts with switching in Settings > Connection
-- Background foreground service (`dataSync`) with turn-completion and approval notifications
-- Share target (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`)
+- **Hands-free Live Voice & On-Device AI:** Continuous duplex voice mode with hardware AEC barge-in, Smart Standby, wake-word / tap-only modes, headset routing, and an optional on-device gatekeeper (Gemini Nano via AICore or local LiteRT-LM Gemma 3 1B) for local routing and concise spoken summaries
+- **Computer View:** Live NDJSON host desktop streaming with animated cursor trail, pinch-to-zoom, live FPS/age readout, `Think:` effort control, portrait/landscape Live notch pill, and per-session Take Over tap/keyboard control — see [docs/COMPUTER_USE_PLUGIN.md](docs/COMPUTER_USE_PLUGIN.md) to set up a compatible host plugin
+- **Rich Chat & Image Generation:** Live WebSocket streaming (`session/follow`), Markdown with inline rendered images & tap-to-zoom viewer, code blocks, image/file attachments, go-to Image Generation Model delegation with crash-safe restore, drafts, and edit-to-fork
+- **Agent Visibility & Workspace Tools:** Structured tool call/diff cards with key-value & raw views, reasoning steps, token usage, approvals, user questions, workspace file browser, image/binary preview, and searchable JSONL session log viewer
+- **Session Management & Automation:** Pin, archive/restore, rename, in-chat search, Markdown/JSON export, offline cache, ZIP backup/restore, jobs (`job/list|follow|kill`), and schedules (create, edit, run, delete)
+- **Settings & Extensions:** Grouped/searchable Advanced Settings with recursive nested JSON form editor, direct Model Providers & API keys shortcuts, MCP servers, connectors & marketplace, skills (`SKILL.md` Markdown viewer), agent presets, and remote devices
+- **Security & Reliability:** Multiple saved DSH hosts, Keystore-encrypted credentials, public cleartext `http://` block, Screen Privacy Lock (`FLAG_SECURE`), 5-minute background keep-alive grace, foreground service (`dataSync`) notifications, and share target (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`)
 
 ## Install
 
