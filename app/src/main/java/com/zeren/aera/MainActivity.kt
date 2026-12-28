@@ -689,8 +689,8 @@ fun DshApp(
                 val value = frame["value"] as? JsonObject
                 val kind = value?.get("type")?.jsonPrimitive?.contentOrNull
                 val archived = when (kind) {
-                    "baseline", "replace" -> (value?.get("value") as? JsonObject)?.get("archivedSessionIds") as? JsonArray
-                    "archived" -> value?.get("archivedSessionIds") as? JsonArray
+                    "baseline", "replace" -> (value.get("value") as? JsonObject)?.get("archivedSessionIds") as? JsonArray
+                    "archived" -> value.get("archivedSessionIds") as? JsonArray
                     else -> null
                 }
                 if (archived != null) {

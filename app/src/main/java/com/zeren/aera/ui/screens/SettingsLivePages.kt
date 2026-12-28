@@ -1,5 +1,7 @@
 package com.zeren.aera
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,20 +32,27 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,16 +67,37 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeren.aera.data.AppPreferences
+import com.zeren.aera.data.BARGE_IN_HANDS_FREE
+import com.zeren.aera.data.BARGE_IN_SENSITIVITY_HIGH
+import com.zeren.aera.data.BARGE_IN_SENSITIVITY_LOW
+import com.zeren.aera.data.BARGE_IN_SENSITIVITY_MEDIUM
+import com.zeren.aera.data.BARGE_IN_TAP_ONLY
+import com.zeren.aera.data.BARGE_IN_WAKE
+import com.zeren.aera.data.CompositeOnDeviceAi
+import com.zeren.aera.data.DEFAULT_BARGE_IN_SENSITIVITY
+import com.zeren.aera.data.DEFAULT_GATEKEEPER_MODE
+import com.zeren.aera.data.DEFAULT_VOICE_PITCH
+import com.zeren.aera.data.DEFAULT_VOICE_SPEECH_RATE
 import com.zeren.aera.data.DshClient
+import com.zeren.aera.data.GATEKEEPER_AUTO
+import com.zeren.aera.data.GATEKEEPER_OFF
+import com.zeren.aera.data.GATEKEEPER_RULES
+import com.zeren.aera.data.GeminiNanoDownloadState
+import com.zeren.aera.data.LocalModelStore
 import com.zeren.aera.data.ModelChoice
 import com.zeren.aera.data.ModelGroup
+import com.zeren.aera.data.OnDeviceAiStatus
 import com.zeren.aera.data.SettingsNamespace
 import com.zeren.aera.data.isConfiguredImageModelStale
 import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -579,12 +609,24 @@ private fun DefaultModelRow(
 internal fun SettingsVoicePage(
     voiceLocale: String,
     autoSend: Boolean,
+    speechRate: Float,
+    pitch: Float,
+    bargeInMode: String,
+    bargeInSensitivity: String = DEFAULT_BARGE_IN_SENSITIVITY,
+    loudspeakerBargeIn: Boolean = AppPreferences.DEFAULT_LOUDSPEAKER_BARGE_IN,
+    gatekeeperMode: String = DEFAULT_GATEKEEPER_MODE,
     onVoiceLocaleChange: (String) -> Unit,
     onAutoSendChange: (Boolean) -> Unit,
+    onSpeechRateChange: (Float) -> Unit,
+    onPitchChange: (Float) -> Unit,
+    onBargeInModeChange: (String) -> Unit,
+    onBargeInSensitivityChange: (String) -> Unit = {},
+    onLoudspeakerBargeInChange: (Boolean) -> Unit = {},
+    onGatekeeperModeChange: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)) {
-        SettingsSubpageHeader("Voice", "Speech input and hand-off") { onBack() }
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        SettingsSubpageHeader("Voice", "Speech input and Live playback") { onBack() }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 24.dp),
@@ -623,6 +665,380 @@ internal fun SettingsVoicePage(
                 color = DshPalette.SurfaceRaised,
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("INTERRUPTION MODE", style = DshType.SectionTitle.copy(color = DshPalette.Amber))
+                    Text(
+                        "Choose how Live mode handles interruptions when you talk while Aera is speaking or working.",
+                        Modifier.padding(top = 6.dp, bottom = 8.dp),
+                        style = DshType.Meta.copy(color = DshPalette.TextMuted),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            BARGE_IN_HANDS_FREE to "Hands-free",
+                            BARGE_IN_WAKE to "Wake (\"Aera\")",
+                            BARGE_IN_TAP_ONLY to "Tap only",
+                        ).forEach { (value, label) ->
+                            FilterChip(
+                                selected = bargeInMode == value,
+                                onClick = { onBargeInModeChange(value) },
+                                label = { Text(label, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    val helperText = when (bargeInMode) {
+                        BARGE_IN_WAKE ->
+                            "Ignores side conversations — only sends/steers when you say \"Aera …\" (or \"stop\" / \"cancel\")."
+                        BARGE_IN_TAP_ONLY ->
+                            "Disables automatic mic interruption; use the Interrupt button when you want to speak."
+                        else ->
+                            "Any sustained speech interrupts (best in a quiet room or with earbuds)."
+                    }
+                    Text(
+                        helperText,
+                        Modifier.padding(top = 6.dp),
+                        style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                    )
+                    if (bargeInMode != BARGE_IN_TAP_ONLY) {
+                        Text(
+                            "Barge-in sensitivity",
+                            Modifier.padding(top = 12.dp, bottom = 4.dp),
+                            style = DshType.TitleSmall.copy(color = DshPalette.Text),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                BARGE_IN_SENSITIVITY_LOW to "Low",
+                                BARGE_IN_SENSITIVITY_MEDIUM to "Medium",
+                                BARGE_IN_SENSITIVITY_HIGH to "High",
+                            ).forEach { (value, label) ->
+                                FilterChip(
+                                    selected = bargeInSensitivity == value,
+                                    onClick = { onBargeInSensitivityChange(value) },
+                                    label = { Text(label, fontSize = 12.sp) },
+                                )
+                            }
+                        }
+                        Text(
+                            when (bargeInSensitivity) {
+                                BARGE_IN_SENSITIVITY_HIGH -> "Triggers easily on softer speech (best in quiet spaces)."
+                                BARGE_IN_SENSITIVITY_LOW -> "Requires stronger voice above room/speaker echo to interrupt."
+                                else -> "Balanced threshold that adapts above post-AEC speaker echo."
+                            },
+                            Modifier.padding(top = 2.dp),
+                            style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    "Loudspeaker hands-free interrupt",
+                                    style = DshType.TitleSmall.copy(color = DshPalette.Text),
+                                )
+                                Text(
+                                    "Uses hardware echo cancellation so you can interrupt Aera mid-sentence without earbuds.",
+                                    Modifier.padding(top = 2.dp),
+                                    style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                                )
+                            }
+                            Switch(checked = loudspeakerBargeIn, onCheckedChange = onLoudspeakerBargeInChange)
+                        }
+                    }
+                }
+            }
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val onDeviceAi = remember(context) { CompositeOnDeviceAi(context) }
+            var modelRevision by remember { mutableIntStateOf(0) }
+            var aiStatus by remember { mutableStateOf(OnDeviceAiStatus.RULES_ONLY) }
+            var modelSizeBytes by remember { mutableLongStateOf(0L) }
+            val nanoDownloading by GeminiNanoDownloadState.isDownloading.collectAsState()
+            val nanoDownloadedBytes by GeminiNanoDownloadState.downloadedBytes.collectAsState()
+            val nanoDownloadError by GeminiNanoDownloadState.lastError.collectAsState()
+            var localDownloading by remember { mutableStateOf(false) }
+            var localDownloadBytes by remember { mutableLongStateOf(0L) }
+            var localDownloadTotalBytes by remember { mutableLongStateOf(-1L) }
+            var localDownloadJob by remember { mutableStateOf<Job?>(null) }
+            var localImporting by remember { mutableStateOf(false) }
+            var modelActionError by remember { mutableStateOf<String?>(null) }
+
+            DisposableEffect(onDeviceAi) {
+                onDispose {
+                    localDownloadJob?.cancel()
+                    if (!GeminiNanoDownloadState.detachIfActive(onDeviceAi)) {
+                        onDeviceAi.close()
+                    }
+                }
+            }
+
+            LaunchedEffect(gatekeeperMode, modelRevision, nanoDownloading) {
+                aiStatus = onDeviceAi.resolveStatus()
+                modelSizeBytes = LocalModelStore.modelSizeBytes(context)
+                while (aiStatus == OnDeviceAiStatus.GEMINI_NANO_DOWNLOADING || nanoDownloading) {
+                    delay(1_500L)
+                    aiStatus = onDeviceAi.resolveStatus()
+                }
+            }
+
+            val importModelLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument(),
+            ) { uri ->
+                if (uri == null || localDownloading || localImporting) return@rememberLauncherForActivityResult
+                localImporting = true
+                modelActionError = null
+                GeminiNanoDownloadState.clearError()
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            LocalModelStore.importFromUri(context, uri)
+                        }
+                        modelRevision++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        modelActionError = t.message ?: t.javaClass.simpleName
+                    } finally {
+                        localImporting = false
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = DshPalette.SurfaceRaised,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("ON-DEVICE GATEKEEPER", style = DshType.SectionTitle.copy(color = DshPalette.Amber))
+                    Text(
+                        "Optional on-device voice filter, local command handler, and concise speech presenter.",
+                        Modifier.padding(top = 6.dp, bottom = 8.dp),
+                        style = DshType.Meta.copy(color = DshPalette.TextMuted),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            GATEKEEPER_OFF to "Off",
+                            GATEKEEPER_RULES to "Rules",
+                            GATEKEEPER_AUTO to "Auto",
+                        ).forEach { (value, label) ->
+                            FilterChip(
+                                selected = gatekeeperMode == value,
+                                onClick = { onGatekeeperModeChange(value) },
+                                label = { Text(label, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    val formatMb = String.format(Locale.US, "%.0f", modelSizeBytes / (1024.0 * 1024.0))
+                    val gatekeeperStatus: String? = when (gatekeeperMode) {
+                        GATEKEEPER_RULES ->
+                            "Active: Rules only (0 MB, instant). Filters voice noise, strips filler, and handles local commands."
+                        GATEKEEPER_AUTO -> when {
+                            nanoDownloading -> null
+                            aiStatus == OnDeviceAiStatus.GEMINI_NANO_AVAILABLE ->
+                                "Active: Gemini Nano (AICore, 0 MB in app)"
+                            aiStatus == OnDeviceAiStatus.GEMINI_NANO_DOWNLOADABLE ->
+                                "Gemini Nano supported — tap below to download via AICore (0 MB in app)"
+                            aiStatus == OnDeviceAiStatus.GEMINI_NANO_DOWNLOADING ->
+                                "Downloading Gemini Nano via AICore…"
+                            aiStatus == OnDeviceAiStatus.LITERT_READY ->
+                                "Active: Local Gemma model ($formatMb MB on device)"
+                            else ->
+                                "Active: Rules only — no local model installed. Zero downloads required; never blocks sending."
+                        }
+                        else ->
+                            "Off — voice and text go straight to DSH."
+                    }
+                    if (gatekeeperStatus != null) {
+                        Text(
+                            gatekeeperStatus,
+                            Modifier.padding(top = 6.dp),
+                            style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                        )
+                    }
+
+                    if (gatekeeperMode == GATEKEEPER_AUTO) {
+                        when {
+                            nanoDownloading -> {
+                                Spacer(Modifier.height(10.dp))
+                                val progressLabel = if (nanoDownloadedBytes > 0L) {
+                                    "Downloading Gemini Nano via AICore… ${formatByteSize(nanoDownloadedBytes)}"
+                                } else {
+                                    "Downloading Gemini Nano via AICore…"
+                                }
+                                Text(progressLabel, style = DshType.Caption.copy(color = DshPalette.TextMuted))
+                                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+                            }
+                            aiStatus == OnDeviceAiStatus.GEMINI_NANO_DOWNLOADABLE -> {
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        modelActionError = null
+                                        GeminiNanoDownloadState.startDownload(onDeviceAi)
+                                    },
+                                    enabled = !localDownloading && !localImporting,
+                                ) {
+                                    Text("Download Gemini Nano", fontSize = 12.sp)
+                                }
+                            }
+                            aiStatus == OnDeviceAiStatus.GEMINI_NANO_DOWNLOADING -> {
+                                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp))
+                            }
+                            aiStatus == OnDeviceAiStatus.LITERT_READY -> {
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        onDeviceAi.unloadLocalModel()
+                                        LocalModelStore.deleteModel(context)
+                                        modelActionError = null
+                                        GeminiNanoDownloadState.clearError()
+                                        modelRevision++
+                                    },
+                                ) {
+                                    Text("Delete model", fontSize = 12.sp)
+                                }
+                            }
+                            aiStatus == OnDeviceAiStatus.RULES_ONLY -> {
+                                Spacer(Modifier.height(10.dp))
+                                if (localDownloading) {
+                                    val readMb = localDownloadBytes / (1024.0 * 1024.0)
+                                    val progressLabel = if (localDownloadTotalBytes > 0L) {
+                                        val totalMb = localDownloadTotalBytes / (1024.0 * 1024.0)
+                                        String.format(Locale.US, "Downloading Gemma 3 1B… %.1f / %.1f MB", readMb, totalMb)
+                                    } else {
+                                        String.format(Locale.US, "Downloading Gemma 3 1B… %.1f MB", readMb)
+                                    }
+                                    Text(progressLabel, style = DshType.Caption.copy(color = DshPalette.TextMuted))
+                                    if (localDownloadTotalBytes > 0L) {
+                                        LinearProgressIndicator(
+                                            progress = { (localDownloadBytes.toFloat() / localDownloadTotalBytes.toFloat()).coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+                                    }
+                                    TextButton(
+                                        onClick = { localDownloadJob?.cancel() },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                                    ) {
+                                        Text("Cancel", fontSize = 12.sp)
+                                    }
+                                } else if (localImporting) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Text("Importing .litertlm model…", style = DshType.Caption.copy(color = DshPalette.TextMuted))
+                                    }
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                localDownloading = true
+                                                localDownloadBytes = 0L
+                                                localDownloadTotalBytes = -1L
+                                                modelActionError = null
+                                                GeminiNanoDownloadState.clearError()
+                                                localDownloadJob = scope.launch {
+                                                    try {
+                                                        var lastUiBytes = 0L
+                                                        runInterruptible(Dispatchers.IO) {
+                                                            LocalModelStore.downloadFromUrl(
+                                                                context,
+                                                                LocalModelStore.DEFAULT_GEMMA_3_1B_URL,
+                                                            ) { read, total ->
+                                                                if (read - lastUiBytes >= 262_144L || (total > 0L && read >= total)) {
+                                                                    lastUiBytes = read
+                                                                    localDownloadBytes = read
+                                                                    localDownloadTotalBytes = total
+                                                                }
+                                                            }
+                                                        }
+                                                        modelRevision++
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (t: Throwable) {
+                                                        modelActionError = t.message ?: t.javaClass.simpleName
+                                                    } finally {
+                                                        localDownloading = false
+                                                        localDownloadJob = null
+                                                    }
+                                                }
+                                            },
+                                            enabled = !nanoDownloading && !localImporting,
+                                        ) {
+                                            Text("Download Gemma 3 1B (~584 MB)", fontSize = 12.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                                            enabled = !nanoDownloading && !localDownloading,
+                                        ) {
+                                            Text("Import .litertlm file", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            aiStatus == OnDeviceAiStatus.GEMINI_NANO_AVAILABLE -> Unit
+                        }
+                        (modelActionError ?: nanoDownloadError)?.let { err ->
+                            Text(
+                                err,
+                                Modifier.padding(top = 6.dp),
+                                style = DshType.Caption.copy(color = DshPalette.Danger),
+                            )
+                        }
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = DshPalette.SurfaceRaised,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("LIVE VOICE PLAYBACK", style = DshType.SectionTitle.copy(color = DshPalette.Amber))
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Speech speed", Modifier.weight(1f), style = DshType.TitleSmall.copy(color = DshPalette.Text))
+                        Text("%.2fx".format(speechRate), style = DshType.Meta.copy(color = DshPalette.TextMuted))
+                    }
+                    Slider(
+                        value = speechRate,
+                        onValueChange = onSpeechRateChange,
+                        valueRange = 0.75f..1.50f,
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Voice pitch", Modifier.weight(1f), style = DshType.TitleSmall.copy(color = DshPalette.Text))
+                        Text("%.2fx".format(pitch), style = DshType.Meta.copy(color = DshPalette.TextMuted))
+                    }
+                    Slider(
+                        value = pitch,
+                        onValueChange = onPitchChange,
+                        valueRange = 0.75f..1.25f,
+                    )
+                    TextButton(
+                        onClick = {
+                            onSpeechRateChange(DEFAULT_VOICE_SPEECH_RATE)
+                            onPitchChange(DEFAULT_VOICE_PITCH)
+                        },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                    ) { Text("Reset voice defaults", fontSize = 12.sp) }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = DshPalette.SurfaceRaised,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Row(
                     Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -638,7 +1054,7 @@ internal fun SettingsVoicePage(
                     Switch(checked = autoSend, onCheckedChange = onAutoSendChange)
                 }
             }
-            Text("Changes apply immediately to voice input.", style = DshType.Caption.copy(color = DshPalette.TextMuted))
+            Text("Changes apply immediately to voice input and Live playback.", style = DshType.Caption.copy(color = DshPalette.TextMuted))
         }
     }
 }

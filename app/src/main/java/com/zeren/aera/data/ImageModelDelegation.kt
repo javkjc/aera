@@ -42,6 +42,7 @@ private val IMAGE_GENERATION_PATTERNS = listOf(
 data class SavedChatModel(
     val choice: ModelChoice,
     val effort: String?,
+    val manualEffortLocked: Boolean = false,
 )
 
 fun isImageGenerationRequest(text: String): Boolean {

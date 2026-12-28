@@ -27,12 +27,14 @@ import com.zeren.aera.data.SettingsSnapshot
 import com.zeren.aera.data.SettledUserQuestionView
 import com.zeren.aera.data.TurnOutlineEntry
 import com.zeren.aera.data.UploadedFile
+import com.zeren.aera.data.VoiceReasoningTier
 import com.zeren.aera.data.activeAtTokenEnd
 import com.zeren.aera.data.findConfiguredImageModel
 import com.zeren.aera.data.formatFileMention
 import com.zeren.aera.data.isImageGenerationRequest
 import com.zeren.aera.data.parseSessionProjectionValues
 import com.zeren.aera.data.parseUserQuestionsProjection
+import com.zeren.aera.data.resolveTargetEffortForTier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +49,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
@@ -234,6 +237,7 @@ internal class ChatController(
     var catalogLoading by mutableStateOf(false)
     var catalogError by mutableStateOf<String?>(null)
     var modelApplying by mutableStateOf(false)
+    var manualEffortLocked by mutableStateOf(false)
     private var pendingRestoreModel: SavedChatModel? = null
     var eventClientId by mutableStateOf<String?>(null)
     var question by mutableStateOf<QuestionRequest?>(null)
@@ -299,7 +303,7 @@ internal class ChatController(
             input.drop(1)
         } else null
 
-    private val currentModelChoice: ModelChoice?
+    internal val currentModelChoice: ModelChoice?
         get() {
             val allModelChoices = catalog.flatMap { it.models }
             return allModelChoices.firstOrNull {
@@ -333,6 +337,51 @@ internal class ChatController(
         if (heard.isBlank()) return
         updateInput(if (input.isBlank()) heard else "$input $heard")
         if (autoSend) autoSendPending = true
+    }
+
+    /**
+     * Send a spoken Live/Duplex instruction: starts a normal turn when idle, or queues and
+     * immediately steers the running turn when [sending] is already true.
+     */
+    fun steerWithVoice(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        if (!sending) {
+            onVoiceResult(trimmed, autoSend = true)
+            return
+        }
+        onHaptic()
+        error = null
+        val requestId = java.util.UUID.randomUUID().toString()
+        scope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    gateway.prompt(session.id, trimmed, emptyList(), emptyList(), requestId)
+                }
+                val fresh = withContext(ioDispatcher) {
+                    runCatching { gateway.getQueue(session.id) }.getOrNull()
+                }
+                if (fresh != null) {
+                    queueItems = fresh
+                    val target = fresh.lastOrNull { it.text.trim() == trimmed } ?: fresh.lastOrNull()
+                    if (target != null) {
+                        withContext(ioDispatcher) {
+                            runCatching {
+                                gateway.updateQueue(
+                                    session.id,
+                                    target.id,
+                                    buildJsonObject { put("kind", "steer") },
+                                )
+                            }
+                        }
+                        refreshQueue()
+                    }
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                error = t.message ?: t.javaClass.simpleName
+            }
+        }
     }
 
     fun removePendingImage(image: PromptImage) {
@@ -919,6 +968,7 @@ internal class ChatController(
     fun applyModel(choice: ModelChoice, effort: String?) {
         if (modelApplying) return
         catalogError = null
+        val hasExplicitEffort = !effort.isNullOrBlank()
         val chosenEffort = effort?.takeIf { it.isNotBlank() } ?: choice.defaultEffort
         modelApplying = true
         scope.launch {
@@ -927,6 +977,9 @@ internal class ChatController(
                 modelName = resolved
                 modelProvider = choice.provider
                 modelEffort = chosenEffort
+                if (hasExplicitEffort) {
+                    manualEffortLocked = true
+                }
                 showPicker = false
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -934,6 +987,38 @@ internal class ChatController(
             } finally {
                 modelApplying = false
             }
+        }
+    }
+
+    suspend fun ensureVoiceReasoningTier(tier: VoiceReasoningTier): Boolean {
+        if (tier == VoiceReasoningTier.DEFAULT || manualEffortLocked || sending || modelApplying) {
+            return false
+        }
+        val choice = currentModelChoice ?: return false
+        val target = resolveTargetEffortForTier(tier, choice.efforts) ?: return false
+        if (effectiveEffort.equals(target, ignoreCase = true)) {
+            return false
+        }
+        modelApplying = true
+        return try {
+            val resolved = withTimeoutOrNull(1_500L) {
+                withContext(ioDispatcher) {
+                    gateway.selectModel(session.id, choice, target)
+                }
+            }
+            if (resolved != null) {
+                modelName = resolved
+                modelEffort = target
+                true
+            } else {
+                false
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        } finally {
+            modelApplying = false
         }
     }
 
@@ -1088,6 +1173,9 @@ internal class ChatController(
         imageProvider: String,
         imageModelId: String,
     ): Boolean {
+        if (imageProvider.isBlank() || imageModelId.isBlank() || sending || modelApplying) {
+            return false
+        }
         if (!isImageGenerationRequest(prompt)) {
             return false
         }
@@ -1115,6 +1203,7 @@ internal class ChatController(
         val savedModel = pendingRestoreModel ?: SavedChatModel(
             choice = currentChoice,
             effort = effectiveEffort,
+            manualEffortLocked = manualEffortLocked,
         )
         pendingRestoreModel = savedModel
         modelApplying = true
@@ -1164,6 +1253,7 @@ internal class ChatController(
                 modelName = resolved
                 modelProvider = saved.choice.provider
                 modelEffort = saved.effort
+                manualEffortLocked = saved.manualEffortLocked
                 completed = true
             } catch (e: CancellationException) {
                 throw e

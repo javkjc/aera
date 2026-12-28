@@ -1,8 +1,10 @@
 package com.zeren.aera
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.widget.Toast
@@ -58,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -73,26 +76,44 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zeren.aera.data.AppPreferences
 import com.zeren.aera.data.MuxPhase
 import com.zeren.aera.data.ChatLine
+import com.zeren.aera.data.CompositeOnDeviceAi
 import com.zeren.aera.data.DshClient
 import com.zeren.aera.data.DshMux
+import com.zeren.aera.data.DuplexPhase
+import com.zeren.aera.data.GATEKEEPER_OFF
+import com.zeren.aera.data.GatekeeperContext
+import com.zeren.aera.data.GatekeeperDecision
+import com.zeren.aera.data.LocalGatekeeperAction
 import com.zeren.aera.data.MuxStatus
 import com.zeren.aera.data.SessionRow
 import com.zeren.aera.data.OutboxStore
 import com.zeren.aera.data.OfflineHistorySnapshot
 import com.zeren.aera.data.OfflineStore
+import com.zeren.aera.data.RulesGatekeeper
+import com.zeren.aera.data.VoiceReasoningTier
 import com.zeren.aera.data.activeAtTokenEnd
+import com.zeren.aera.data.canAutoResume
 import com.zeren.aera.data.chatExportJson
 import com.zeren.aera.data.chatExportMarkdown
+import com.zeren.aera.data.formatNeedsInputCallout
+import com.zeren.aera.data.formatVoiceTurnPrompt
 import com.zeren.aera.data.isImageGenerationRequest
 import com.zeren.aera.data.parseAttachWaitFrame
+import com.zeren.aera.data.shouldTryGatekeeperModel
 import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
+import com.zeren.aera.ui.DuplexVoiceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -219,11 +240,6 @@ internal fun ChatScreen(
         onConsumeSharedText()
     }
 
-    val chatView = LocalView.current
-    DisposableEffect(chatView, controller.sending, keepScreenOn) {
-        chatView.keepScreenOn = keepScreenOn && controller.sending
-        onDispose { chatView.keepScreenOn = false }
-    }
     DisposableEffect(session.id, controller.sending) {
         val activeTurn = controller.sending
         if (activeTurn) {
@@ -264,6 +280,335 @@ internal fun ChatScreen(
             val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!heard.isNullOrBlank()) {
                 controller.onVoiceResult(heard, autoSend = appPrefs.voiceAutoSend)
+            }
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val onDeviceAi = remember(context) { CompositeOnDeviceAi(context) }
+    DisposableEffect(onDeviceAi) {
+        onDispose { onDeviceAi.close() }
+    }
+    var liveModeActive by remember(session.id) { mutableStateOf(false) }
+    var heldVoiceTranscript by remember(session.id) { mutableStateOf<String?>(null) }
+    var gatekeeperNotice by remember(session.id) { mutableStateOf<String?>(null) }
+    var localReplyOriginalTranscript by remember(session.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(gatekeeperNotice, heldVoiceTranscript, localReplyOriginalTranscript) {
+        if (heldVoiceTranscript == null && gatekeeperNotice != null) {
+            delay(if (localReplyOriginalTranscript != null) 6_000L else 4_500L)
+            gatekeeperNotice = null
+            localReplyOriginalTranscript = null
+        }
+    }
+    val latestConnection by rememberUpdatedState(connection)
+    var activeGatekeeperJob by remember(session.id) { mutableStateOf<Job?>(null) }
+    val duplex = remember(session.id) {
+        var manager: DuplexVoiceManager? = null
+        fun sendVoiceTextWithTier(text: String, tier: VoiceReasoningTier) {
+            val prompt = formatVoiceTurnPrompt(text)
+            val shouldDelegateImage = appPrefs.hasImageModel() &&
+                !controller.sending &&
+                isImageGenerationRequest(text)
+            if (!shouldDelegateImage &&
+                (tier == VoiceReasoningTier.DEFAULT || controller.manualEffortLocked || controller.sending)
+            ) {
+                controller.steerWithVoice(prompt)
+                return
+            }
+            val effortJob = scope.launch {
+                val currentJob = coroutineContext[Job]
+                try {
+                    val delegated = if (shouldDelegateImage) {
+                        controller.maybeDelegateToImageModel(
+                            prompt = text,
+                            imageProvider = appPrefs.imageModelProvider,
+                            imageModelId = appPrefs.imageModelId,
+                        )
+                    } else {
+                        false
+                    }
+                    if (!delegated && tier != VoiceReasoningTier.DEFAULT && !controller.manualEffortLocked) {
+                        controller.ensureVoiceReasoningTier(tier)
+                    }
+                    if (manager?.isActive != true || manager?.phase == DuplexPhase.PAUSED) {
+                        return@launch
+                    }
+                    controller.steerWithVoice(prompt)
+                } finally {
+                    if (activeGatekeeperJob === currentJob) {
+                        activeGatekeeperJob = null
+                    }
+                }
+            }
+            if (effortJob.isActive) {
+                activeGatekeeperJob = effortJob
+            }
+        }
+        fun applyGatekeeperDecision(decision: GatekeeperDecision) {
+            when (decision) {
+                is GatekeeperDecision.HandleLocal -> {
+                    localReplyOriginalTranscript = null
+                    when (decision.action) {
+                        LocalGatekeeperAction.STOP_TURN -> {
+                            if (controller.sending) controller.stop()
+                            manager?.resumeListeningAfterFilter()
+                        }
+                        LocalGatekeeperAction.PAUSE_VOICE -> manager?.pause(reason = "Mic muted · tap")
+                        LocalGatekeeperAction.OPEN_COMPUTER_VIEW,
+                        LocalGatekeeperAction.CLOSE_COMPUTER_VIEW -> {
+                            manager?.resumeListeningAfterFilter()
+                        }
+                    }
+                    gatekeeperNotice = decision.feedback
+                }
+                is GatekeeperDecision.DropNoise -> {
+                    localReplyOriginalTranscript = null
+                    gatekeeperNotice = decision.reason
+                    manager?.resumeListeningAfterFilter()
+                }
+                is GatekeeperDecision.HoldForClarify -> {
+                    localReplyOriginalTranscript = null
+                    heldVoiceTranscript = decision.rawText
+                    gatekeeperNotice = decision.reason
+                    manager?.resumeListeningAfterFilter()
+                }
+                is GatekeeperDecision.ReplyLocally -> {
+                    heldVoiceTranscript = null
+                    localReplyOriginalTranscript = decision.originalTranscript
+                    gatekeeperNotice = decision.feedback
+                    manager?.speakLocalReply(decision.spokenReply)
+                }
+                is GatekeeperDecision.CleanAndSend -> {
+                    heldVoiceTranscript = null
+                    localReplyOriginalTranscript = null
+                    gatekeeperNotice = if (decision.originalText.length <= 48 && decision.cleanedText.length <= 48) {
+                        "Fixed: \"${decision.originalText}\" → \"${decision.cleanedText}\""
+                    } else {
+                        "Cleaned: ${decision.cleanedText}"
+                    }
+                    sendVoiceTextWithTier(decision.cleanedText, decision.reasoningTier)
+                }
+                is GatekeeperDecision.PassThrough -> {
+                    heldVoiceTranscript = null
+                    localReplyOriginalTranscript = null
+                    gatekeeperNotice = "Heard: ${decision.text}"
+                    sendVoiceTextWithTier(decision.text, decision.reasoningTier)
+                }
+            }
+        }
+        DuplexVoiceManager(
+            context = context,
+            localeTagProvider = { appPrefs.voiceLocale },
+            speechRateProvider = { appPrefs.voiceSpeechRate },
+            pitchProvider = { appPrefs.voicePitch },
+            bargeInModeProvider = { appPrefs.bargeInMode },
+            bargeInSensitivityProvider = { appPrefs.bargeInSensitivity },
+            loudspeakerBargeInProvider = { appPrefs.loudspeakerBargeIn },
+            conciseLongSpeechProvider = { appPrefs.gatekeeperMode != GATEKEEPER_OFF },
+            gatekeeperActiveProvider = { appPrefs.gatekeeperMode != GATEKEEPER_OFF },
+            speechScope = scope,
+            conciseSpeechSummarizer = { text ->
+                onDeviceAi.presentLongReplyForSpeech(text, appPrefs.gatekeeperMode)
+            },
+            onTranscript = { heard ->
+                activeGatekeeperJob?.cancel()
+                activeGatekeeperJob = null
+                localReplyOriginalTranscript = null
+                val mode = appPrefs.gatekeeperMode
+                val gkContext = GatekeeperContext(
+                    isVoice = true,
+                    connected = latestConnection.phase == MuxPhase.OPEN,
+                    turnInProgress = controller.sending,
+                    computerViewOpen = false,
+                    hasAttachments = controller.pendingImages.isNotEmpty() || controller.pendingFiles.isNotEmpty(),
+                )
+                val rulesDecision = RulesGatekeeper.evaluateSync(heard, gkContext)
+                if (rulesDecision is GatekeeperDecision.HandleLocal) {
+                    applyGatekeeperDecision(rulesDecision)
+                } else if (mode == GATEKEEPER_OFF) {
+                    sendVoiceTextWithTier(heard, VoiceReasoningTier.DEFAULT)
+                } else {
+                    val shouldTryModel = shouldTryGatekeeperModel(mode, rulesDecision, gkContext, heard)
+                    if (!shouldTryModel) {
+                        applyGatekeeperDecision(rulesDecision)
+                    } else {
+                        val launchedJob = scope.launch {
+                            val currentJob = coroutineContext[Job]
+                            try {
+                                val decision = try {
+                                    onDeviceAi.evaluateVoice(
+                                        heard = heard,
+                                        context = gkContext,
+                                        mode = mode,
+                                        activeAppHint = null,
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    rulesDecision
+                                }
+                                if (manager?.isActive != true || manager?.phase == DuplexPhase.PAUSED) {
+                                    return@launch
+                                }
+                                applyGatekeeperDecision(decision)
+                            } finally {
+                                if (activeGatekeeperJob === currentJob) {
+                                    activeGatekeeperJob = null
+                                }
+                            }
+                        }
+                        if (launchedJob.isActive) {
+                            activeGatekeeperJob = launchedJob
+                        }
+                    }
+                }
+            },
+            onInterruptTurn = {
+                activeGatekeeperJob?.cancel()
+                activeGatekeeperJob = null
+                if (controller.sending) controller.stop()
+            },
+            onHaptic = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+        ).also { manager = it }
+    }
+    fun escalateLocalReplyToDeepSeek(original: String) {
+        localReplyOriginalTranscript = null
+        gatekeeperNotice = null
+        duplex.stopLocalSpeech()
+        controller.steerWithVoice(formatVoiceTurnPrompt(original))
+    }
+    LaunchedEffect(duplex.phase) {
+        if (duplex.phase == DuplexPhase.PAUSED || duplex.phase == DuplexPhase.OFF) {
+            activeGatekeeperJob?.cancel()
+            activeGatekeeperJob = null
+        }
+    }
+    LaunchedEffect(duplex.isActive) {
+        if (duplex.isActive) {
+            onDeviceAi.warmup()
+        }
+    }
+    val chatView = LocalView.current
+    DisposableEffect(chatView, keepScreenOn, controller.sending, duplex.isActive) {
+        chatView.keepScreenOn = keepScreenOn && (controller.sending || duplex.isActive)
+        onDispose { chatView.keepScreenOn = false }
+    }
+    controller.onNeedsInput = { reason ->
+        if (shouldPostNotification(notifyInput, dshAppInForeground)) {
+            notifyNeedsInput(context, session.id, session.title, reason)
+        }
+        if (duplex.isActive) {
+            duplex.speakCallout(formatNeedsInputCallout(reason))
+        }
+    }
+    val recordAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            duplex.start()
+        } else {
+            liveModeActive = false
+            controller.error = "Microphone permission is required for Live voice."
+        }
+    }
+    var isForeground by remember(session.id) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    val latestLiveModeActive by rememberUpdatedState(liveModeActive)
+    DisposableEffect(lifecycleOwner, duplex, onDeviceAi) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isForeground = true
+                    if (latestLiveModeActive &&
+                        canAutoResume(duplex.phase, duplex.pausedByUser, duplex.pausedForAudioFocus) &&
+                        latestConnection.phase == MuxPhase.OPEN
+                    ) {
+                        duplex.resume()
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    isForeground = false
+                    if (duplex.isActive && duplex.phase != DuplexPhase.PAUSED) {
+                        duplex.pause(reason = "Paused in background · tap", automatic = true)
+                    }
+                    onDeviceAi.unloadLocalModel()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            activeGatekeeperJob?.cancel()
+            activeGatekeeperJob = null
+            duplex.release()
+        }
+    }
+    val lastAssistantIndex = controller.lines.indexOfLast { it.role == "assistant" }
+    val lastAssistantLine = if (lastAssistantIndex >= 0) controller.lines[lastAssistantIndex] else null
+    val lastAssistantText = lastAssistantLine?.text.orEmpty()
+    val lastAssistantKey = "$lastAssistantIndex:${lastAssistantText.hashCode()}"
+    LaunchedEffect(controller.sending, controller.liveText, lastAssistantText, lastAssistantKey, duplex.phase) {
+        duplex.onTurnState(controller.sending, controller.liveText, lastAssistantText, lastAssistantKey)
+    }
+    LaunchedEffect(controller.sending, duplex.isActive) {
+        if (!controller.sending || !duplex.isActive) return@LaunchedEffect
+        delay(2_500L)
+        if (controller.sending &&
+            duplex.isActive &&
+            duplex.phase == DuplexPhase.THINKING &&
+            !duplex.hasSpokenInCurrentTurn &&
+            controller.liveText.isBlank()
+        ) {
+            duplex.speakCallout("One sec, checking that.")
+        }
+    }
+    LaunchedEffect(connection.phase, duplex.phase, isForeground, liveModeActive) {
+        if (connection.phase != MuxPhase.OPEN && duplex.isActive && duplex.phase != DuplexPhase.PAUSED) {
+            duplex.pause(reason = "Paused — reconnecting to DSH…", automatic = true)
+        } else if (connection.phase == MuxPhase.OPEN &&
+            liveModeActive &&
+            canAutoResume(duplex.phase, duplex.pausedByUser, duplex.pausedForAudioFocus) &&
+            isForeground
+        ) {
+            duplex.resume()
+        }
+    }
+    fun startDuplexWithPermission() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            duplex.start()
+        } else {
+            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    fun toggleDuplexVoice() {
+        controller.showChatMenu = false
+        if (duplex.isActive) {
+            liveModeActive = false
+            duplex.stop()
+        } else {
+            if (connection.phase != MuxPhase.OPEN) {
+                controller.error = "Reconnecting to DSH — try Live again once connected."
+                return
+            }
+            startDuplexWithPermission()
+        }
+    }
+    fun startLive() {
+        controller.showChatMenu = false
+        if (liveModeActive && duplex.isActive) {
+            liveModeActive = false
+            duplex.stop()
+        } else {
+            if (connection.phase != MuxPhase.OPEN) {
+                controller.error = "Reconnecting to DSH — try Live again once connected."
+                return
+            }
+            liveModeActive = true
+            if (!duplex.isActive) {
+                startDuplexWithPermission()
             }
         }
     }
@@ -420,8 +765,8 @@ internal fun ChatScreen(
             controller.error = "Live stream not available — go back and reconnect."
         }
         onDispose {
-            if (stream != null) mux?.cancel(stream)
-            if (eventsStream != null) mux?.cancel(eventsStream)
+            if (stream != null) mux.cancel(stream)
+            if (eventsStream != null) mux.cancel(eventsStream)
         }
     }
 
@@ -650,6 +995,9 @@ internal fun ChatScreen(
                 controller.showChatMenu = false
                 showWorkspaceBrowser = true
             },
+            onStartLive = { startLive() },
+            onToggleDuplexVoice = { toggleDuplexVoice() },
+            duplexVoiceActive = duplex.isActive,
             onOpenSearch = {
                 controller.showChatMenu = false
                 controller.showChatSearch = true
@@ -883,6 +1231,23 @@ internal fun ChatScreen(
                 TextButton(onClick = { controller.continueGenerating() }) { Text("Retry failed step", fontSize = 12.sp) }
             }
         }
+        val barModelChoice = controller.currentModelChoice
+        val barAvailableEfforts = barModelChoice?.efforts.orEmpty()
+        ChatDuplexVoiceBar(
+            duplex = duplex,
+            onClose = {
+                liveModeActive = false
+                duplex.stop()
+            },
+            reasoningEffort = controller.effectiveEffort,
+            availableReasoningEfforts = barAvailableEfforts,
+            onSelectReasoningEffort = if (barModelChoice != null && barAvailableEfforts.isNotEmpty()) {
+                { effort ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    controller.applyModel(barModelChoice, effort)
+                }
+            } else null,
+        )
         val slashQuery = controller.slashCommandQuery
         if (slashQuery != null) {
             SlashCommandSuggestions(
@@ -901,6 +1266,28 @@ internal fun ChatScreen(
                 onSelect = { candidate -> controller.selectMention(candidate) },
             )
         }
+        GatekeeperNoticeBanner(
+            heldVoiceTranscript = heldVoiceTranscript,
+            gatekeeperNotice = gatekeeperNotice,
+            localReplyOriginalTranscript = localReplyOriginalTranscript,
+            onSendAnyway = { held ->
+                heldVoiceTranscript = null
+                gatekeeperNotice = null
+                localReplyOriginalTranscript = null
+                controller.steerWithVoice(formatVoiceTurnPrompt(held))
+            },
+            onAskDeepSeek = ::escalateLocalReplyToDeepSeek,
+            onDismissHeld = {
+                heldVoiceTranscript = null
+                gatekeeperNotice = null
+                localReplyOriginalTranscript = null
+            },
+            onDismissNotice = {
+                gatekeeperNotice = null
+                localReplyOriginalTranscript = null
+            },
+            modifier = Modifier.padding(horizontal = 10.dp).padding(bottom = 4.dp),
+        )
         val ctxPct = controller.ctxPct
         Surface(
             shape = RoundedCornerShape(24.dp),

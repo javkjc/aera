@@ -33,3 +33,9 @@
 
 # ZXing QR decoding
 -dontwarn com.google.zxing.**
+
+# ML Kit GenAI & LiteRT-LM
+-dontwarn com.google.mlkit.genai.**
+-keep class com.google.mlkit.genai.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+-keep class com.google.ai.edge.litertlm.** { *; }

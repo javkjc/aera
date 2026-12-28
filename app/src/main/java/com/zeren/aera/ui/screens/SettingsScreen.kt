@@ -123,6 +123,12 @@ internal fun SettingsScreen(
     var transcriptError by remember { mutableStateOf<String?>(null) }
     var voiceLocale by remember { mutableStateOf(prefs.voiceLocale) }
     var voiceAutoSend by remember { mutableStateOf(prefs.voiceAutoSend) }
+    var voiceSpeechRate by remember { mutableStateOf(prefs.voiceSpeechRate) }
+    var voicePitch by remember { mutableStateOf(prefs.voicePitch) }
+    var bargeInMode by remember { mutableStateOf(prefs.bargeInMode) }
+    var bargeInSensitivity by remember { mutableStateOf(prefs.bargeInSensitivity) }
+    var loudspeakerBargeIn by remember { mutableStateOf(prefs.loudspeakerBargeIn) }
+    var gatekeeperMode by remember { mutableStateOf(prefs.gatekeeperMode) }
     var autoFollowSeconds by remember { mutableStateOf(prefs.autoFollowIdleSeconds) }
     var keepScreenOn by remember { mutableStateOf(prefs.keepScreenOn) }
     var completionHaptics by remember { mutableStateOf(prefs.completionHaptics) }
@@ -307,7 +313,8 @@ internal fun SettingsScreen(
                     ),
                     SettingsCategory(
                         "voice", "Voice", voiceLocaleValue(voiceLocale), Icons.Filled.Mic,
-                        SettingsPage.VOICE, "microphone speech voice locale auto-send",
+                        SettingsPage.VOICE,
+                        "microphone speech voice locale auto-send gatekeeper gemini nano gemma litertlm on-device model barge in sensitivity speech rate pitch",
                         section = "GENERAL",
                     ),
                     // EXTENSIONS & HOST
@@ -442,6 +449,12 @@ internal fun SettingsScreen(
         SettingsPage.VOICE -> SettingsVoicePage(
             voiceLocale = voiceLocale,
             autoSend = voiceAutoSend,
+            speechRate = voiceSpeechRate,
+            pitch = voicePitch,
+            bargeInMode = bargeInMode,
+            bargeInSensitivity = bargeInSensitivity,
+            loudspeakerBargeIn = loudspeakerBargeIn,
+            gatekeeperMode = gatekeeperMode,
             onVoiceLocaleChange = { value ->
                 voiceLocale = value
                 prefs.voiceLocale = value
@@ -449,6 +462,30 @@ internal fun SettingsScreen(
             onAutoSendChange = { value ->
                 voiceAutoSend = value
                 prefs.voiceAutoSend = value
+            },
+            onSpeechRateChange = { value ->
+                voiceSpeechRate = value
+                prefs.voiceSpeechRate = value
+            },
+            onPitchChange = { value ->
+                voicePitch = value
+                prefs.voicePitch = value
+            },
+            onBargeInModeChange = { value ->
+                bargeInMode = value
+                prefs.bargeInMode = value
+            },
+            onBargeInSensitivityChange = { value ->
+                bargeInSensitivity = value
+                prefs.bargeInSensitivity = value
+            },
+            onLoudspeakerBargeInChange = { value ->
+                loudspeakerBargeIn = value
+                prefs.loudspeakerBargeIn = value
+            },
+            onGatekeeperModeChange = { value ->
+                gatekeeperMode = value
+                prefs.gatekeeperMode = value
             },
             onBack = { page = SettingsPage.ROOT },
         )

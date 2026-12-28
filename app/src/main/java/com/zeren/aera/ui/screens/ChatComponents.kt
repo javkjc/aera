@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,6 +98,7 @@ import com.zeren.aera.data.UploadedFile
 import com.zeren.aera.data.chatLineKey
 import com.zeren.aera.data.extractChatFileFromSessionExport
 import com.zeren.aera.data.safeAttachmentFileName
+import com.zeren.aera.data.stripVoiceStyleHint
 import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
 import com.zeren.aera.ui.MarkdownText
@@ -182,8 +184,9 @@ internal fun MessageBubble(
                     }
                     if (line.text.isNotBlank()) Spacer(Modifier.height(6.dp))
                 }
-                if (line.text.isNotBlank()) {
-                    Text(line.text, fontSize = 15.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurface)
+                val displayText = stripVoiceStyleHint(line.text)
+                if (displayText.isNotBlank()) {
+                    Text(displayText, fontSize = 15.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Row(
                     Modifier.align(Alignment.End).padding(top = 2.dp),
@@ -205,9 +208,9 @@ internal fun MessageBubble(
                             )
                         }
                     }
-                    if (line.text.isNotBlank()) {
+                    if (displayText.isNotBlank()) {
                         IconButton(
-                            onClick = { copyText(context, line.text) },
+                            onClick = { copyText(context, displayText) },
                             modifier = Modifier.size(26.dp),
                         ) {
                             Icon(
@@ -1237,6 +1240,9 @@ internal fun ChatTopBar(
     onShareSessionLog: () -> Unit,
     onViewSessionLog: () -> Unit,
     onOpenWorkspace: () -> Unit,
+    onStartLive: () -> Unit = {},
+    onToggleDuplexVoice: () -> Unit = {},
+    duplexVoiceActive: Boolean = false,
     onOpenSearch: () -> Unit,
     onOpenRename: () -> Unit,
     onOpenArchive: () -> Unit,
@@ -1263,6 +1269,31 @@ internal fun ChatTopBar(
                 }
             }
         }
+        Surface(
+            onClick = onStartLive,
+            shape = RoundedCornerShape(50.dp),
+            color = if (duplexVoiceActive) MaterialTheme.colorScheme.primaryContainer else DshPalette.SurfaceHigh,
+            modifier = Modifier.padding(end = 2.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.RecordVoiceOver,
+                    contentDescription = null,
+                    tint = if (duplexVoiceActive) MaterialTheme.colorScheme.primary else DshPalette.Text,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Live",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (duplexVoiceActive) MaterialTheme.colorScheme.primary else DshPalette.Text,
+                )
+            }
+        }
         Box {
             IconButton(onClick = { onToggleMenu(true) }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Session actions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1272,6 +1303,11 @@ internal fun ChatTopBar(
                     text = { Text("Session info") },
                     leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
                     onClick = onOpenInfo,
+                )
+                DropdownMenuItem(
+                    text = { Text(if (duplexVoiceActive) "Stop duplex voice" else "Duplex voice") },
+                    leadingIcon = { Icon(Icons.Filled.RecordVoiceOver, contentDescription = null) },
+                    onClick = onToggleDuplexVoice,
                 )
                 DropdownMenuItem(
                     text = { Text("Share chat") },

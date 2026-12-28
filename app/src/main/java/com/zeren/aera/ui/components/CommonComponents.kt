@@ -240,7 +240,7 @@ internal fun ConnectionPill(
             ?.takeIf { it.startsWith("Waiting for network") }
             ?: "Reconnecting… attempt ${status.attempt}"
         MuxPhase.AUTH_REQUIRED -> "Session expired — re-authenticate"
-        else -> "Connected"
+        MuxPhase.OPEN, MuxPhase.IDLE -> "Connected"
     }
     Surface(
         shape = RoundedCornerShape(50),

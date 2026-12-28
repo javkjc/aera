@@ -129,9 +129,9 @@ internal fun QuestionDialog(
                                         if (isApprove || isReject) {
                                             Text(
                                                 when {
-                                                    isApprove && q.intent?.kind == "plan-review" -> "Approves this plan"
+                                                    isApprove && q.intent.kind == "plan-review" -> "Approves this plan"
                                                     isApprove -> "Allows this request"
-                                                    q.intent?.kind == "plan-review" -> "Declines this plan"
+                                                    q.intent.kind == "plan-review" -> "Declines this plan"
                                                     else -> "Rejects this request"
                                                 },
                                                 fontSize = 11.sp,

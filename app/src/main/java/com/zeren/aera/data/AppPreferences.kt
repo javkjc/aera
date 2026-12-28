@@ -47,6 +47,44 @@ class AppPreferences(
             prefs.edit().putBoolean(KEY_VOICE_AUTO_SEND, value).apply()
         }
 
+    var voiceSpeechRate: Float
+        get() = normalizeVoiceSpeechRate(prefs.getFloat(KEY_VOICE_SPEECH_RATE, DEFAULT_VOICE_SPEECH_RATE))
+        set(value) {
+            prefs.edit().putFloat(KEY_VOICE_SPEECH_RATE, normalizeVoiceSpeechRate(value)).apply()
+        }
+
+    var voicePitch: Float
+        get() = normalizeVoicePitch(prefs.getFloat(KEY_VOICE_PITCH, DEFAULT_VOICE_PITCH))
+        set(value) {
+            prefs.edit().putFloat(KEY_VOICE_PITCH, normalizeVoicePitch(value)).apply()
+        }
+
+    var bargeInMode: String
+        get() = normalizeBargeInMode(prefs.getString(KEY_BARGE_IN_MODE, DEFAULT_BARGE_IN_MODE))
+        set(value) {
+            prefs.edit().putString(KEY_BARGE_IN_MODE, normalizeBargeInMode(value)).apply()
+        }
+
+    var bargeInSensitivity: String
+        get() = normalizeBargeInSensitivity(
+            prefs.getString(KEY_BARGE_IN_SENSITIVITY, DEFAULT_BARGE_IN_SENSITIVITY),
+        )
+        set(value) {
+            prefs.edit().putString(KEY_BARGE_IN_SENSITIVITY, normalizeBargeInSensitivity(value)).apply()
+        }
+
+    var loudspeakerBargeIn: Boolean
+        get() = prefs.getBoolean(KEY_LOUDSPEAKER_BARGE_IN, DEFAULT_LOUDSPEAKER_BARGE_IN)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOUDSPEAKER_BARGE_IN, value).apply()
+        }
+
+    var gatekeeperMode: String
+        get() = normalizeGatekeeperMode(prefs.getString(KEY_GATEKEEPER_MODE, DEFAULT_GATEKEEPER_MODE))
+        set(value) {
+            prefs.edit().putString(KEY_GATEKEEPER_MODE, normalizeGatekeeperMode(value)).apply()
+        }
+
     var autoFollowIdleSeconds: Int
         get() = normalizeAutoFollowIdleSeconds(
             prefs.getInt(KEY_AUTO_FOLLOW_IDLE_SECONDS, DEFAULT_AUTO_FOLLOW_IDLE_SECONDS),
@@ -275,6 +313,11 @@ class AppPreferences(
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_VOICE_LOCALE = "voice_locale"
         const val KEY_VOICE_AUTO_SEND = "voice_auto_send"
+        const val KEY_VOICE_SPEECH_RATE = "voice_speech_rate"
+        const val KEY_VOICE_PITCH = "voice_pitch"
+        const val KEY_BARGE_IN_MODE = "barge_in_mode"
+        const val KEY_LOUDSPEAKER_BARGE_IN = "loudspeaker_barge_in"
+        const val KEY_GATEKEEPER_MODE = "gatekeeper_mode"
         const val KEY_AUTO_FOLLOW_IDLE_SECONDS = "auto_follow_idle_seconds"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on_while_running"
         const val KEY_COMPLETION_HAPTICS = "completion_haptics"
@@ -285,6 +328,7 @@ class AppPreferences(
         const val KEY_HOST_PROFILES = "host_profiles"
         const val KEY_UPDATE_MANIFEST_URL = "update_manifest_url"
         const val KEY_SCREEN_PRIVACY_LOCK = "screen_privacy_lock"
+        const val KEY_BARGE_IN_SENSITIVITY = "barge_in_sensitivity"
         const val KEY_KEEP_CONNECTED_BG = "keep_connected_bg"
         const val KEY_IMAGE_MODEL_PROVIDER = "image_model_provider"
         const val KEY_IMAGE_MODEL_ID = "image_model_id"
@@ -295,6 +339,11 @@ class AppPreferences(
             KEY_THEME_MODE,
             KEY_VOICE_LOCALE,
             KEY_VOICE_AUTO_SEND,
+            KEY_VOICE_SPEECH_RATE,
+            KEY_VOICE_PITCH,
+            KEY_BARGE_IN_MODE,
+            KEY_LOUDSPEAKER_BARGE_IN,
+            KEY_GATEKEEPER_MODE,
             KEY_AUTO_FOLLOW_IDLE_SECONDS,
             KEY_KEEP_SCREEN_ON,
             KEY_COMPLETION_HAPTICS,
@@ -305,6 +354,7 @@ class AppPreferences(
             KEY_HOST_PROFILES,
             KEY_UPDATE_MANIFEST_URL,
             KEY_SCREEN_PRIVACY_LOCK,
+            KEY_BARGE_IN_SENSITIVITY,
             KEY_KEEP_CONNECTED_BG,
             KEY_IMAGE_MODEL_PROVIDER,
             KEY_IMAGE_MODEL_ID,
@@ -314,6 +364,7 @@ class AppPreferences(
         const val DEFAULT_THEME_MODE = "system"
         const val DEFAULT_VOICE_LOCALE = ""
         const val DEFAULT_VOICE_AUTO_SEND = false
+        const val DEFAULT_LOUDSPEAKER_BARGE_IN = true
         const val DEFAULT_AUTO_FOLLOW_IDLE_SECONDS = 30
         const val MAX_AUTO_FOLLOW_IDLE_SECONDS = 3600
         const val DEFAULT_KEEP_SCREEN_ON = true
