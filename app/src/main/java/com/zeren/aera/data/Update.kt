@@ -27,13 +27,32 @@ data class UpdateInfo(
 fun isUpdateNewer(currentVersionCode: Int, info: UpdateInfo?): Boolean =
     info != null && info.versionCode > currentVersionCode
 
+private val baseUpdateClient: OkHttpClient by lazy {
+    OkHttpClient()
+}
+
+internal fun sha256File(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(8192)
+    file.inputStream().use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read > 0) digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
 /** Read a latest.json served anywhere the phone can reach (user-configured URL). */
 fun fetchLatestUpdate(manifestUrl: String): UpdateInfo? {
-    val client = OkHttpClient.Builder()
+    val trimmed = manifestUrl.trim()
+    validateTransferUrl(trimmed)?.let { throw IOException(it) }
+    val client = baseUpdateClient.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
-    val request = Request.Builder().url(manifestUrl.trim()).build()
+    val request = Request.Builder().url(trimmed).build()
     client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) return null
         val text = response.body?.string() ?: return null
@@ -60,25 +79,33 @@ fun updateApkFile(context: Context): File =
 
 /** Download the APK, check its SHA-256, and return the ready-to-install file. */
 fun downloadUpdate(info: UpdateInfo, destination: File): File {
+    val url = info.url.trim()
+    validateTransferUrl(url)?.let { throw IOException(it) }
+    destination.parentFile?.mkdirs()
     val temp = File(destination.parentFile, destination.name + ".tmp")
-    val client = OkHttpClient.Builder()
+    if (temp.exists()) temp.delete()
+    var renamed = false
+    val client = baseUpdateClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
-    client.newCall(Request.Builder().url(info.url).build()).execute().use { response ->
-        if (!response.isSuccessful) throw IOException("Download failed: HTTP ${response.code}")
-        val body = response.body ?: throw IOException("Download returned an empty body")
-        temp.outputStream().use { out -> body.byteStream().use { it.copyTo(out) } }
+    try {
+        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Download failed: HTTP ${response.code}")
+            val body = response.body ?: throw IOException("Download returned an empty body")
+            temp.outputStream().use { out -> body.byteStream().use { it.copyTo(out) } }
+        }
+        val digest = sha256File(temp)
+        if (!digest.equals(info.sha256, ignoreCase = true)) {
+            throw IOException("SHA-256 mismatch — download discarded")
+        }
+        if (destination.exists()) destination.delete()
+        if (!temp.renameTo(destination)) throw IOException("Could not move the downloaded APK")
+        renamed = true
+        return destination
+    } finally {
+        if (!renamed && temp.exists()) temp.delete()
     }
-    val digest = MessageDigest.getInstance("SHA-256").digest(temp.readBytes())
-        .joinToString("") { "%02x".format(it) }
-    if (!digest.equals(info.sha256, ignoreCase = true)) {
-        temp.delete()
-        throw IOException("SHA-256 mismatch — download discarded")
-    }
-    if (destination.exists()) destination.delete()
-    if (!temp.renameTo(destination)) throw IOException("Could not move the downloaded APK")
-    return destination
 }
 
 fun canInstallPackages(context: Context): Boolean =

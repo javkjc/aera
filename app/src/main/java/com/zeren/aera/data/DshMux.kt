@@ -52,7 +52,23 @@ fun isAuthFailureStatus(code: Int?): Boolean = code == 401 || code == 403
  * Reconnect uses exponential backoff + jitter. HTTP 401/403 stops the retry loop and raises
  * [MuxPhase.AUTH_REQUIRED] so the UI can send the user back to onboarding for a fresh link.
  */
-class DshMux(private val client: DshClient) {
+class DshMux private constructor(
+    private val connectFn: () -> Unit,
+    private val openSocketFn: (WebSocketListener) -> WebSocket,
+    private val backoffFn: (Int) -> Long,
+) {
+    constructor(client: DshClient) : this(
+        connectFn = { client.connect() },
+        openSocketFn = { listener -> client.openMux(listener) },
+        backoffFn = { attempt -> muxBackoffDelayMs(attempt) },
+    )
+
+    internal constructor(
+        client: DshClient? = null,
+        connectFn: () -> Unit = { checkNotNull(client) { "DshClient required" }.connect() },
+        openSocketFn: (WebSocketListener) -> WebSocket = { listener -> checkNotNull(client) { "DshClient required" }.openMux(listener) },
+        backoffFn: (Int) -> Long = { attempt -> muxBackoffDelayMs(attempt) },
+    ) : this(connectFn, openSocketFn, backoffFn)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private data class Stream(val endpoint: String, val args: JsonObject, val onFrame: (JsonObject) -> Unit)
 
@@ -103,7 +119,7 @@ class DshMux(private val client: DshClient) {
         val gen = ++generation
         setStatus(MuxStatus(MuxPhase.CONNECTING, attempt = retryAttempt))
         try {
-            socket = client.openMux(object : WebSocketListener() {
+            socket = openSocketFn(object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(lock) {
                         if (gen != generation) return
@@ -176,7 +192,7 @@ class DshMux(private val client: DshClient) {
         }
         if (pendingRetry?.isDone == false) return
         retryAttempt = (retryAttempt + 1).coerceAtMost(30)
-        val delay = muxBackoffDelayMs(retryAttempt)
+        val delay = backoffFn(retryAttempt)
         pendingRetry = try {
             scheduler.schedule({ retryTick() }, delay, TimeUnit.MILLISECONDS)
         } catch (t: RejectedExecutionException) {
@@ -194,7 +210,7 @@ class DshMux(private val client: DshClient) {
         }
         try {
             // the old credential died with its socket: exchange the launch token again
-            client.connect()
+            connectFn()
         } catch (t: Throwable) {
             synchronized(lock) {
                 if (stopped) return

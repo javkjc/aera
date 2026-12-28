@@ -138,8 +138,8 @@ internal fun OnboardingScreen(
         if (publicHttpWarning) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "Warning: this host uses unencrypted HTTP over a public address.",
-                style = DshType.Meta.copy(color = DshPalette.Warning),
+                PUBLIC_CLEARTEXT_DSH_ERROR,
+                style = DshType.Meta.copy(color = DshPalette.Danger),
             )
         }
         if (error != null) {

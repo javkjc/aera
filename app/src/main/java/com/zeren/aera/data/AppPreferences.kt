@@ -142,6 +142,18 @@ class AppPreferences(
             prefs.edit().putString(KEY_UPDATE_MANIFEST_URL, normalizeUpdateManifestUrl(value)).apply()
         }
 
+    var screenPrivacyLock: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_PRIVACY_LOCK, DEFAULT_SCREEN_PRIVACY_LOCK)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SCREEN_PRIVACY_LOCK, value).apply()
+        }
+
+    var keepConnectedInBackground: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_CONNECTED_BG, DEFAULT_KEEP_CONNECTED_BG)
+        set(value) {
+            prefs.edit().putBoolean(KEY_KEEP_CONNECTED_BG, value).apply()
+        }
+
     fun getDraft(sessionId: String): String {
         val key = draftKey(sessionId) ?: return ""
         return draftPrefs.getString(key, "").orEmpty()
@@ -182,6 +194,8 @@ class AppPreferences(
         const val KEY_LAUNCH_LINK = "link"
         const val KEY_HOST_PROFILES = "host_profiles"
         const val KEY_UPDATE_MANIFEST_URL = "update_manifest_url"
+        const val KEY_SCREEN_PRIVACY_LOCK = "screen_privacy_lock"
+        const val KEY_KEEP_CONNECTED_BG = "keep_connected_bg"
 
         val ALL_PREF_KEYS: List<String> = listOf(
             KEY_THEME_MODE,
@@ -196,6 +210,8 @@ class AppPreferences(
             KEY_LAUNCH_LINK,
             KEY_HOST_PROFILES,
             KEY_UPDATE_MANIFEST_URL,
+            KEY_SCREEN_PRIVACY_LOCK,
+            KEY_KEEP_CONNECTED_BG,
         )
 
         const val DEFAULT_THEME_MODE = "system"
@@ -209,6 +225,8 @@ class AppPreferences(
         const val DEFAULT_NOTIFY_NEEDS_INPUT = true
         const val DEFAULT_LAUNCH_LINK = ""
         const val DEFAULT_UPDATE_MANIFEST_URL = ""
+        const val DEFAULT_SCREEN_PRIVACY_LOCK = false
+        const val DEFAULT_KEEP_CONNECTED_BG = true
 
         fun normalizeThemeMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
             "dark" -> "dark"

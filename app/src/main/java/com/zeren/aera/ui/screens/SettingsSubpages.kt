@@ -1,5 +1,7 @@
 package com.zeren.aera
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +73,10 @@ internal fun SettingsConnectionPage(
     connection: MuxStatus,
     connectionValue: String,
     savedHosts: List<HostProfile> = emptyList(),
+    screenPrivacyLock: Boolean = false,
+    onScreenPrivacyLockChange: (Boolean) -> Unit = {},
+    keepConnectedInBackground: Boolean = true,
+    onKeepConnectedInBackgroundChange: (Boolean) -> Unit = {},
     onSwitchHost: (String) -> Unit = {},
     onRemoveHost: (String) -> Unit = {},
     onRetry: () -> Unit,
@@ -77,6 +84,7 @@ internal fun SettingsConnectionPage(
     onRequestDisconnect: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         SettingsSubpageHeader("Connection", "Host, network & disconnect", onBack = onBack)
         Column(
@@ -159,6 +167,74 @@ internal fun SettingsConnectionPage(
                                 }
                             }
                         }
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = DshPalette.SurfaceRaised,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("SECURITY & BACKGROUND", style = DshType.SectionTitle.copy(color = DshPalette.Amber))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text("Screen privacy lock", style = DshType.TitleSmall.copy(color = DshPalette.Text))
+                            Text(
+                                "Block screenshots, screen recording, and app-switcher preview",
+                                Modifier.padding(top = 2.dp),
+                                style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                            )
+                        }
+                        Switch(checked = screenPrivacyLock, onCheckedChange = onScreenPrivacyLockChange)
+                    }
+                    HorizontalDivider(color = DshPalette.Divider)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text("Keep connected in background", style = DshType.TitleSmall.copy(color = DshPalette.Text))
+                            Text(
+                                "Stay connected for 5 min when switching apps",
+                                Modifier.padding(top = 2.dp),
+                                style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                            )
+                        }
+                        Switch(checked = keepConnectedInBackground, onCheckedChange = onKeepConnectedInBackgroundChange)
+                    }
+                    HorizontalDivider(color = DshPalette.Divider)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text("Battery optimization", style = DshType.TitleSmall.copy(color = DshPalette.Text))
+                            Text(
+                                "Open system battery settings to prevent background disconnects",
+                                Modifier.padding(top = 2.dp),
+                                style = DshType.Caption.copy(color = DshPalette.TextMuted),
+                            )
+                        }
+                        Icon(
+                            Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = DshPalette.TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }

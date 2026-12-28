@@ -128,6 +128,8 @@ internal fun SettingsScreen(
     var completionHaptics by remember { mutableStateOf(prefs.completionHaptics) }
     var notifyTurnCompleted by remember { mutableStateOf(prefs.notifyTurnCompleted) }
     var notifyNeedsInput by remember { mutableStateOf(prefs.notifyNeedsInput) }
+    var screenPrivacyLock by remember { mutableStateOf(prefs.screenPrivacyLock) }
+    var keepConnectedInBackground by remember { mutableStateOf(prefs.keepConnectedInBackground) }
     var themeMode by remember { mutableStateOf(prefs.themeMode) }
     val installedVersion = remember {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
@@ -282,7 +284,7 @@ internal fun SettingsScreen(
                     // GENERAL
                     SettingsCategory(
                         "connection", "Connection", connectionValue, Icons.Filled.Shield,
-                        SettingsPage.CONNECTION, "host disconnect network authentication reconnect",
+                        SettingsPage.CONNECTION, "host disconnect network authentication reconnect security privacy lock screenshot background keep connected battery optimization",
                         section = "GENERAL",
                     ),
                     SettingsCategory(
@@ -365,6 +367,16 @@ internal fun SettingsScreen(
             connection = connection,
             connectionValue = connectionValue,
             savedHosts = savedHosts,
+            screenPrivacyLock = screenPrivacyLock,
+            onScreenPrivacyLockChange = { enabled ->
+                screenPrivacyLock = enabled
+                prefs.screenPrivacyLock = enabled
+            },
+            keepConnectedInBackground = keepConnectedInBackground,
+            onKeepConnectedInBackgroundChange = { enabled ->
+                keepConnectedInBackground = enabled
+                prefs.keepConnectedInBackground = enabled
+            },
             onSwitchHost = onSwitchHost,
             onRemoveHost = { id ->
                 prefs.removeHostProfile(id)

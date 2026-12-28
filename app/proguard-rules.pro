@@ -30,8 +30,6 @@
 
 # Okio
 -dontwarn okio.**
--keep class okio.** { *; }
 
 # ZXing QR decoding
 -dontwarn com.google.zxing.**
--keep class com.google.zxing.** { *; }

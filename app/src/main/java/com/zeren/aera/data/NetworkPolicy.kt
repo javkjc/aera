@@ -16,6 +16,25 @@ fun isPublicCleartextHttp(url: String): Boolean {
     return true
 }
 
+/**
+ * Validates a model or update download/manifest URL. Rejects non-HTTP(S) schemes and
+ * cleartext `http://` to public hosts (`https://` required for public hosts; `http://`
+ * allowed for loopback, LAN, or Tailscale). Returns an error message or null when valid.
+ */
+fun validateTransferUrl(url: String): String? {
+    val trimmed = url.trim()
+    val parsed = runCatching { URI(trimmed) }.getOrNull()
+        ?: return "Enter a valid http:// or https:// URL."
+    val scheme = parsed.scheme?.lowercase()
+    if ((scheme != "http" && scheme != "https") || parsed.host.isNullOrBlank()) {
+        return "Unsupported URL scheme (only http:// or https:// allowed)."
+    }
+    if (isPublicCleartextHttp(trimmed)) {
+        return "Public URLs must use https:// (http:// is only allowed for localhost, LAN, or Tailscale)."
+    }
+    return null
+}
+
 private fun isPrivateOrTailscaleIpv4(host: String): Boolean {
     val parts = host.split('.')
     if (parts.size != 4) return false

@@ -4,10 +4,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.DisposableEffect
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
@@ -68,6 +71,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeren.aera.data.AppPreferences
 import com.zeren.aera.data.DshClient
+import com.zeren.aera.data.DshException
 import com.zeren.aera.data.DshLink
 import com.zeren.aera.data.DshMux
 import com.zeren.aera.data.MuxPhase
@@ -94,8 +99,10 @@ import com.zeren.aera.data.canInstallPackages
 import com.zeren.aera.data.currentVersionCode
 import com.zeren.aera.data.downloadUpdate
 import com.zeren.aera.data.fetchLatestUpdate
+import com.zeren.aera.data.isPublicCleartextHttp
 import com.zeren.aera.data.isUpdateNewer
 import com.zeren.aera.data.launchApkInstaller
+import com.zeren.aera.data.parseQrLoginTicket
 import com.zeren.aera.data.requestInstallPermission
 import com.zeren.aera.data.updateApkFile
 import com.zeren.aera.data.exchangeQrLogin
@@ -104,6 +111,7 @@ import com.zeren.aera.ui.DshPalette
 import com.zeren.aera.ui.DshType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,7 +122,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 internal fun normalizeSessionId(raw: String?): String? =
@@ -216,6 +226,13 @@ internal fun mergeDraftWithSharedText(existingDraft: String, sharedText: String)
     return if (cleanExisting.isEmpty()) cleanShared else "$cleanExisting\n\n$cleanShared"
 }
 
+internal const val PUBLIC_CLEARTEXT_DSH_ERROR =
+    "Public DSH hosts must use https:// (http:// is only allowed for localhost, LAN, or Tailscale)."
+private const val BG_KEEP_ALIVE_GRACE_MS = 5 * 60_000L
+
+internal fun validateDshLaunchUrl(baseUrl: String): String? =
+    if (isPublicCleartextHttp(baseUrl)) PUBLIC_CLEARTEXT_DSH_ERROR else null
+
 class MainActivity : ComponentActivity() {
     private var pendingSessionId by mutableStateOf<String?>(null)
     private var pendingSharedText by mutableStateOf<String?>(null)
@@ -231,6 +248,25 @@ class MainActivity : ComponentActivity() {
         ensureNotificationChannels(applicationContext)
         handleIncomingIntent(intent)
         setContent {
+            val appPrefs = remember { AppPreferences(this) }
+            var screenPrivacyLock by remember { mutableStateOf(appPrefs.screenPrivacyLock) }
+            DisposableEffect(appPrefs) {
+                val sharedPrefs = getSharedPreferences(AppPreferences.PREFS_NAME, Context.MODE_PRIVATE)
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (key == AppPreferences.KEY_SCREEN_PRIVACY_LOCK || key == null) {
+                        screenPrivacyLock = appPrefs.screenPrivacyLock
+                    }
+                }
+                sharedPrefs.registerOnSharedPreferenceChangeListener(listener)
+                onDispose { sharedPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+            }
+            LaunchedEffect(screenPrivacyLock) {
+                if (screenPrivacyLock) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
             DshTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     DshApp(
@@ -325,6 +361,10 @@ fun DshApp(
     var dismissedCompatWarningBaseUrl by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val keepAliveJobRef = remember { AtomicReference<Job?>(null) }
+    val latestMux by rememberUpdatedState(mux)
+    val latestMuxStatus by rememberUpdatedState(muxStatus)
     val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) {}
@@ -340,14 +380,38 @@ fun DshApp(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> dshAppInForeground = true
-                Lifecycle.Event.ON_STOP -> dshAppInForeground = false
-                Lifecycle.Event.ON_RESUME -> updateResumeTick += 1
+                Lifecycle.Event.ON_STOP -> {
+                    dshAppInForeground = false
+                    if (prefs.keepConnectedInBackground && latestMuxStatus.phase == MuxPhase.OPEN) {
+                        keepAliveJobRef.getAndSet(null)?.cancel()
+                        val job = scope.launch {
+                            TurnForegroundService.startKeepAlive(context, "Connected to DSH")
+                            try {
+                                delay(BG_KEEP_ALIVE_GRACE_MS)
+                            } finally {
+                                TurnForegroundService.stopKeepAlive(context)
+                            }
+                        }
+                        keepAliveJobRef.set(job)
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    updateResumeTick += 1
+                    keepAliveJobRef.getAndSet(null)?.cancel()
+                    TurnForegroundService.stopKeepAlive(context)
+                    val activeMux = latestMux
+                    if (activeMux != null && latestMuxStatus.phase != MuxPhase.OPEN) {
+                        activeMux.retryNow()
+                    }
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             dshAppInForeground = false
+            keepAliveJobRef.getAndSet(null)?.cancel()
+            TurnForegroundService.stopKeepAlive(context)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -359,7 +423,6 @@ fun DshApp(
     }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     fun startMux(built: DshClient): DshMux {
@@ -402,6 +465,10 @@ fun DshApp(
             error = "Paste a full DSH Web launch link: http(s)://host[:port][/path]/?token=…"
             return
         }
+        validateDshLaunchUrl(link.baseUrl)?.let { validationError ->
+            error = validationError
+            return
+        }
         busy = true
         error = null
         scope.launch {
@@ -432,11 +499,19 @@ fun DshApp(
     }
 
     fun connectWithQr(qrText: String) {
+        val preParsedBase = DshLink.parse(qrText)?.baseUrl ?: parseQrLoginTicket(qrText)?.link?.baseUrl
+        if (preParsedBase != null) {
+            validateDshLaunchUrl(preParsedBase)?.let { validationError ->
+                error = validationError
+                return
+            }
+        }
         busy = true
         error = null
         scope.launch {
             try {
                 val link = withContext(Dispatchers.IO) { exchangeQrLogin(qrText) }
+                validateDshLaunchUrl(link.baseUrl)?.let { throw DshException(it) }
                 val built = withContext(Dispatchers.IO) { DshClient(link).also { it.connect() } }
                 val rows = withContext(Dispatchers.IO) { built.listSessions() }
                 val live = startMux(built)
@@ -481,6 +556,8 @@ fun DshApp(
     }
 
     fun disconnect() {
+        keepAliveJobRef.getAndSet(null)?.cancel()
+        TurnForegroundService.stopKeepAlive(context)
         try {
             mux?.stop()
         } catch (t: Throwable) {
@@ -489,6 +566,7 @@ fun DshApp(
         mux = null
         client = null
         sessions = emptyList()
+        cachedSessions = emptyList()
         selected = null
         settingsOpen = false
         jobsOpen = false
@@ -502,10 +580,17 @@ fun DshApp(
         archivedIds = emptySet()
         attentionSessionId = null
         prefs.clearLaunchLink()
+        scope.launch(Dispatchers.IO) {
+            runCatching { offlineStore.clearAll() }
+            runCatching { File(context.cacheDir, "updates").deleteRecursively() }
+            runCatching { File(context.cacheDir, "exports").deleteRecursively() }
+        }
     }
 
     /** A 401/403 is not a transient network error: send the user back to onboarding. */
     fun requireReauth() {
+        keepAliveJobRef.getAndSet(null)?.cancel()
+        TurnForegroundService.stopKeepAlive(context)
         try {
             mux?.stop()
         } catch (t: Throwable) {

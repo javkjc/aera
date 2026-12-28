@@ -162,8 +162,8 @@ fun decodeOfflineHistory(raw: String): OfflineHistorySnapshot? {
 }
 
 /** Small flat-file cache for read-only offline visibility. No tokens are stored. */
-class OfflineStore(context: Context) {
-    private val root = File(context.filesDir, "offline")
+class OfflineStore internal constructor(private val root: File) {
+    constructor(context: Context) : this(File(context.filesDir, "offline"))
     private val sessionsFile = File(root, "sessions.json")
     private val historyDir = File(root, "history")
 
@@ -183,6 +183,10 @@ class OfflineStore(context: Context) {
         if (!file.isFile) return null
         val parsed = decodeOfflineHistory(runCatching { file.readText() }.getOrDefault("")) ?: return null
         return parsed.takeIf { it.sessionId == sessionId }
+    }
+
+    fun clearAll() {
+        runCatching { root.deleteRecursively() }
     }
 
     private fun historyFile(sessionId: String): File =
